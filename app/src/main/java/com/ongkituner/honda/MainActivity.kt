@@ -153,37 +153,37 @@ class MainActivity : AppCompatActivity() {
         tabBar.addView(btnTab2)
         root.addView(tabBar)
 
-        // === TAB 1: LIVE DATA SENSOR (GRID 2 KOLOM) ===
+        // === TAB 1: LIVE DATA SENSOR + BATAS STANDAR HONDA ===
         viewLive = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val row1 = createGridRow()
-        tvRpm = addGridCard(row1, "ENGINE RPM", "0 RPM")
-        tvTpsDeg = addGridCard(row1, "TPS ANGLE", "0.0°")
+        tvRpm = addGridCard(row1, "ENGINE RPM", "0 RPM", "Std: 1300–1500 RPM")
+        tvTpsDeg = addGridCard(row1, "TPS ANGLE", "0.0°", "Std: 0.0° (WOT 76.5–81°)")
         viewLive.addView(row1)
 
         val row2 = createGridRow()
-        tvTpsVolt = addGridCard(row2, "TPS VOLTAGE", "0.00 V")
-        tvAfr = addGridCard(row2, "AFR ESTIMATE", "14.7")
+        tvTpsVolt = addGridCard(row2, "TPS VOLTAGE", "0.00 V", "Std: 0.41–0.57 V")
+        tvAfr = addGridCard(row2, "AFR ESTIMATE", "14.7", "Std: 14.2–14.8")
         viewLive.addView(row2)
 
         val row3 = createGridRow()
-        tvFuelTrim = addGridCard(row3, "FUEL TRIM (FT)", "0.0 %")
-        tvO2Volt = addGridCard(row3, "O2 SENSOR VOLT", "0.00 V")
+        tvFuelTrim = addGridCard(row3, "FUEL TRIM (FT)", "0.0 %", "Std: -10% s/d +10%")
+        tvO2Volt = addGridCard(row3, "O2 SENSOR VOLT", "0.00 V", "Std: 0.10–0.90 V")
         viewLive.addView(row3)
 
         val row4 = createGridRow()
-        tvEct = addGridCard(row4, "SUHU MESIN (ECT)", "0 °C")
-        tvIat = addGridCard(row4, "SUHU UDARA (IAT)", "0 °C")
+        tvEct = addGridCard(row4, "SUHU MESIN (ECT)", "0 °C", "Std Kerja: 75–105 °C")
+        tvIat = addGridCard(row4, "SUHU UDARA (IAT)", "0 °C", "Std: 25–55 °C")
         viewLive.addView(row4)
 
         val row5 = createGridRow()
-        tvMap = addGridCard(row5, "MANIFOLD (MAP)", "0 kPa")
-        tvBatt = addGridCard(row5, "TEGANGAN AKI", "0.0 V")
+        tvMap = addGridCard(row5, "MANIFOLD (MAP)", "0 kPa", "Idle: 28–42 | ON: ~98 kPa")
+        tvBatt = addGridCard(row5, "TEGANGAN AKI", "0.0 V", "Std: 12.2–14.8 V")
         viewLive.addView(row5)
 
         val row6 = createGridRow()
-        tvIgn = addGridCard(row6, "IGNITION TIMING", "0.0°")
-        tvInj = addGridCard(row6, "INJECTOR PULSE", "0.0 ms")
+        tvIgn = addGridCard(row6, "IGNITION TIMING", "0.0°", "Std Idle: 10°–15° BTDC")
+        tvInj = addGridCard(row6, "INJECTOR PULSE", "0.0 ms", "Std Idle: 1.8–2.8 ms")
         viewLive.addView(row6)
 
         root.addView(viewLive)
@@ -333,11 +333,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun addGridCard(row: LinearLayout, label: String, initVal: String): TextView {
+    private fun addGridCard(row: LinearLayout, label: String, initVal: String, stdRange: String): TextView {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.parseColor("#161B22"))
-            setPadding(20, 16, 20, 16)
+            setPadding(20, 14, 20, 14)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = 10
             }
@@ -352,9 +352,16 @@ class MainActivity : AppCompatActivity() {
             textSize = 19f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
+            setPadding(0, 2, 0, 2)
+        }
+        val stdTv = TextView(this).apply {
+            text = stdRange
+            textSize = 10f
+            setTextColor(Color.parseColor("#4DD0E1"))
         }
         card.addView(lbl)
         card.addView(valTv)
+        card.addView(stdTv)
         row.addView(card)
         return valTv
     }
@@ -419,12 +426,28 @@ class MainActivity : AppCompatActivity() {
                         tvInj.text = String.format("%.1f ms", d.injPulseMs)
                         tvLog.text = d.rawHex
 
+                        // Peringatan Merah Otomatis jika di luar Batas Standar Honda PGM-FI
                         val errColor = Color.parseColor("#FF5252")
                         val okColor = Color.WHITE
-                        tvEct.setTextColor(if (d.ectTemp > 110) errColor else okColor)
-                        tvBatt.setTextColor(if (d.batteryVolt in 1.0..11.5 || d.batteryVolt > 15.2) errColor else okColor)
-                        tvTpsVolt.setTextColor(if (d.tpsVolt < 0.35 || d.tpsVolt > 4.85) errColor else okColor)
-                        tvAfr.setTextColor(if (d.afr < 11.5 || d.afr > 16.5) errColor else Color.parseColor("#00E676"))
+                        val goodGreen = Color.parseColor("#00E676")
+
+                        val isIdle = d.rpm in 800..2200 && d.tpsAngle < 1.5
+                        tvRpm.setTextColor(if (isIdle && (d.rpm < 1200 || d.rpm > 1700)) errColor else okColor)
+                        tvTpsDeg.setTextColor(if (d.tpsAngle < 0.0 || d.tpsAngle > 84.0) errColor else okColor)
+                        tvTpsVolt.setTextColor(
+                            if ((d.tpsAngle == 0.0 && (d.tpsVolt < 0.38 || d.tpsVolt > 0.62)) || d.tpsVolt > 4.85) errColor else okColor
+                        )
+                        tvAfr.setTextColor(if (d.afr < 12.0 || d.afr > 16.0) errColor else goodGreen)
+                        tvFuelTrim.setTextColor(if (d.fuelTrimPercent < -15.0 || d.fuelTrimPercent > 15.0) errColor else okColor)
+                        tvO2Volt.setTextColor(if (d.o2Volt > 1.05) errColor else okColor)
+                        tvEct.setTextColor(if (d.ectTemp < -10 || d.ectTemp > 110) errColor else okColor)
+                        tvIat.setTextColor(if (d.iatTemp < 0 || d.iatTemp > 75) errColor else okColor)
+                        tvMap.setTextColor(
+                            if ((isIdle && (d.mapKpa < 22 || d.mapKpa > 55)) || d.mapKpa > 110) errColor else okColor
+                        )
+                        tvBatt.setTextColor(
+                            if (d.batteryVolt in 1.0..11.8 || d.batteryVolt > 15.2) errColor else okColor
+                        )
                     }
                 } catch (e: Exception) {
                     tvLog.text = "Read Error: ${e.message}"
