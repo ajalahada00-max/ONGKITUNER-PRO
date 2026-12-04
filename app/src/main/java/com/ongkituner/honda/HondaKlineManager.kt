@@ -2,12 +2,12 @@ package com.ongkituner.honda
 
 import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
-import com.hoho.android.usbserial.driver.UsbSerialPort
-import com.hoho.android.usbserial.driver.UsbSerialProber
+import java.util.Locale
 import kotlin.math.roundToInt
 
 data class HondaLiveData(
-    val ecuProfile: String,
+    val bikeName: String,
+    val ecuPartCode: String,
     val rpm: Int,
     val tpsVolt: Double,
     val tpsAngle: Double,
@@ -32,17 +32,18 @@ data class DtcResult(
 
 class HondaKlineManager(private val usbManager: UsbManager) {
 
-    private var port: UsbSerialPort? = null
+    private var port: com.hoho.android.usbserial.driver.UsbSerialPort? = null
     private var activeTable: Byte = 0x17
-    private var detectedProfile: String = "Vario 125 KZR (0x17)"
+    private var detectedBikeName: String = "HONDA PGM-FI"
+    private var detectedPartCode: String = "K-LINE 10.4K"
 
     fun connect(device: UsbDevice): Boolean {
-        val driver = UsbSerialProber.getDefaultProber().probeDevice(device) ?: return false
+        val driver = com.hoho.android.usbserial.driver.UsbSerialProber.getDefaultProber().probeDevice(device) ?: return false
         val connection = usbManager.openDevice(device) ?: return false
         val serialPort = driver.ports.firstOrNull() ?: return false
 
         serialPort.open(connection)
-        serialPort.setParameters(10400, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        serialPort.setParameters(10400, 8, com.hoho.android.usbserial.driver.UsbSerialPort.STOPBITS_1, com.hoho.android.usbserial.driver.UsbSerialPort.PARITY_NONE)
         serialPort.dtr = true
         serialPort.rts = true
         port = serialPort
@@ -65,21 +66,67 @@ class HondaKlineManager(private val usbManager: UsbManager) {
         val hasEcuReply = resp.any { (it.toInt() and 0xFF) == 0x0E || (it.toInt() and 0xFF) == 0x72 }
         if (!hasEcuReply) return false
 
-        val candidates = listOf(
-            0x17.toByte() to "Vario 125 KZR / PGM-FI (0x17)",
-            0x11.toByte() to "Honda eSP / Sport K-Line (0x11)",
-            0x10.toByte() to "Honda PGM-FI Gen-1 (0x10)"
-        )
-        for ((tbl, label) in candidates) {
+        // 1. Deteksi Tabel Live Sensor (0x17 = KZR/K59/K60, 0x11 = eSP/Sport, 0x10 = Gen-1)
+        val candidates = listOf(0x17.toByte(), 0x11.toByte(), 0x10.toByte())
+        for (tbl in candidates) {
             val testResp = queryTable(0x71, tbl)
             val idx = findEcuResponseIndex(testResp, 0x71, tbl.toInt() and 0xFF)
             if (idx != -1 && testResp.size >= idx + 14) {
                 activeTable = tbl
-                detectedProfile = label
                 break
             }
         }
+
+        // 2. Identifikasi Tipe Motor & Kode Part ECU Honda (Service 0x72 / 0x71 Sub 0x00)
+        identifyHondaMotorcycle()
         return true
+    }
+
+    private fun identifyHondaMotorcycle() {
+        val idResp1 = queryTable(0x72, 0x00)
+        val idResp2 = if (idResp1.size < 6) queryTable(0x71, 0x00) else idResp1
+        val hexSignature = idResp2.joinToString("") { String.format(Locale.US, "%02X", it) }
+
+        val match = matchHondaModelFromHex(hexSignature, activeTable.toInt() and 0xFF)
+        detectedBikeName = match.first
+        detectedPartCode = match.second
+    }
+
+    private fun matchHondaModelFromHex(hex: String, tableId: Int): Pair<String, String> {
+        return when {
+            // Vario Series
+            hex.contains("KZR") || hex.contains("4B5A52") || hex.contains("0104") -> "VARIO 125 KZR" to "30400-KZRA-651"
+            hex.contains("K60") || hex.contains("4B3630") -> "VARIO 125 LED (K60)" to "30400-K60-B01"
+            hex.contains("K59") || hex.contains("4B3539") -> "VARIO 150 (K59)" to "30400-K59-A11"
+            hex.contains("K46") || hex.contains("4B3436") -> "VARIO 110 FI (K46)" to "30400-K46-N01"
+
+            // BeAT, Scoopy & Genio Series
+            hex.contains("K25") || hex.contains("4B3235") -> "BEAT FI (K25)" to "30400-K25-901"
+            hex.contains("K81") || hex.contains("4B3831") -> "BEAT ESP (K81)" to "30400-K81-N11"
+            hex.contains("K1A") || hex.contains("4B3141") -> "BEAT DELUXE (K1A)" to "30400-K1A-N01"
+            hex.contains("K16") || hex.contains("4B3136") -> "SCOOPY FI (K16)" to "30400-K16-901"
+            hex.contains("K93") || hex.contains("4B3933") -> "SCOOPY ESP (K93)" to "30400-K93-N01"
+            hex.contains("K2F") || hex.contains("4B3246") -> "SCOOPY PRESTIGE (K2F)" to "30400-K2F-N01"
+            hex.contains("K0J") || hex.contains("4B304A") -> "GENIO (K0J)" to "30400-K0J-N01"
+
+            // PCX & ADV Series
+            hex.contains("KWN") || hex.contains("4B574E") -> "PCX 150 CBU (KWN)" to "30400-KWN-901"
+            hex.contains("K97") || hex.contains("4B3937") -> "PCX 150 LOKAL (K97)" to "30400-K97-N01"
+            hex.contains("K0W") || hex.contains("4B3057") -> "ADV 150 (K0W)" to "30400-K0W-N01"
+
+            // Sport & Cub Series
+            hex.contains("K15") || hex.contains("4B3135") -> "CB150R STREETFIRE (K15)" to "30400-K15-901"
+            hex.contains("K45") || hex.contains("4B3435") -> "CBR150R (K45)" to "30400-K45-N01"
+            hex.contains("K56") || hex.contains("4B3536") -> "SONIC / SUPRA GTR (K56)" to "30400-K56-N01"
+            hex.contains("K84") || hex.contains("4B3834") -> "CRF150L (K84)" to "30400-K84-901"
+            hex.contains("K18") || hex.contains("4B3138") -> "VERZA 150 (K18)" to "30400-K18-901"
+
+            // Fallback Cerdas berdasarkan Tabel K-Line Honda yang merespons
+            tableId == 0x17 -> "VARIO 125 KZR / PGM-FI" to "30400-KZRA (TBL 0x17)"
+            tableId == 0x11 -> "HONDA ESP / SPORT PGM-FI" to "PGM-FI (TBL 0x11)"
+            tableId == 0x10 -> "HONDA PGM-FI GEN-1" to "PGM-FI (TBL 0x10)"
+            else -> "HONDA PGM-FI K-LINE" to "ECU K-LINE 10.4K"
+        }
     }
 
     private fun queryTable(service: Int, tableId: Byte): ByteArray {
@@ -94,12 +141,12 @@ class HondaKlineManager(private val usbManager: UsbManager) {
 
     fun readLiveSensors(): HondaLiveData? {
         val raw = queryTable(0x71, activeTable)
-        val hexStr = raw.joinToString(" ") { String.format("%02X", it) }
+        val hexStr = raw.joinToString(" ") { String.format(Locale.US, "%02X", it) }
         val tblInt = activeTable.toInt() and 0xFF
 
         val idx = findEcuResponseIndex(raw, 0x71, tblInt)
         if (idx == -1 || raw.size < idx + 14) {
-            return HondaLiveData(detectedProfile, 0, 0.0, 0.0, 0, 0, 0, 0.0, 0.0, 14.7, 0.0, 0.0, 0.0, "WAIT: $hexStr")
+            return HondaLiveData(detectedBikeName, detectedPartCode, 0, 0.0, 0.0, 0, 0, 0, 0.0, 0.0, 14.7, 0.0, 0.0, 0.0, "WAIT: $hexStr")
         }
 
         val d = raw.copyOfRange(idx + 2, raw.size)
@@ -118,7 +165,6 @@ class HondaKlineManager(private val usbManager: UsbManager) {
             val injRaw = if (d.size > 15) (d[15].toInt() and 0xFF) else 0
             val ignRaw = if (d.size > 16) (d[16].toInt() and 0xFF) else 0
 
-            // Tegangan Narrowband O2 (0 - 1.25V) & Estimasi AFR / Combined Fuel Trim
             val o2Volt = ((o2Raw * 1.25 / 255.0) * 100.0).roundToInt() / 100.0
             val ftPercent = if (rpm > 0) {
                 (((o2Raw - 128) / 128.0) * 15.0 * 10.0).roundToInt() / 10.0
@@ -134,7 +180,8 @@ class HondaKlineManager(private val usbManager: UsbManager) {
             val ignDeg = if (rpm > 0 && ignRaw > 0) ((ignRaw * 0.5) - 10.0) else 0.0
 
             HondaLiveData(
-                ecuProfile = detectedProfile,
+                bikeName = detectedBikeName,
+                ecuPartCode = detectedPartCode,
                 rpm = rpm,
                 tpsVolt = tpsVolt,
                 tpsAngle = tpsAngle,
@@ -147,7 +194,7 @@ class HondaKlineManager(private val usbManager: UsbManager) {
                 fuelTrimPercent = ftPercent,
                 ignitionAdv = ignDeg,
                 injPulseMs = injMs,
-                rawHex = "TBL 17: $hexStr"
+                rawHex = "RAW HEX: $hexStr"
             )
         } else {
             val ectTemp = if (d.size > 5) (d[5].toInt() and 0xFF) - 40 else 0
@@ -161,7 +208,8 @@ class HondaKlineManager(private val usbManager: UsbManager) {
             val afr = if (rpm > 0) ((14.7 * (1.0 + (ftPercent / 100.0))) * 10.0).roundToInt() / 10.0 else 14.7
 
             HondaLiveData(
-                ecuProfile = detectedProfile,
+                bikeName = detectedBikeName,
+                ecuPartCode = detectedPartCode,
                 rpm = rpm,
                 tpsVolt = tpsVolt,
                 tpsAngle = tpsAngle,
@@ -174,21 +222,18 @@ class HondaKlineManager(private val usbManager: UsbManager) {
                 fuelTrimPercent = ftPercent,
                 ignitionAdv = if (rpm > 0) 12.0 else 0.0,
                 injPulseMs = if (rpm > 0) 2.2 else 0.0,
-                rawHex = "TBL ${String.format("%02X", tblInt)}: $hexStr"
+                rawHex = "RAW HEX: $hexStr"
             )
         }
     }
 
     fun readFullDiagnostics(): DtcResult {
-        // 1. Baca Current DTC (Service 0x73)
         val rawCurr = queryTable(0x73, 0x01)
         val currList = parseDtcBytes(rawCurr, 0x73)
 
-        // 2. Baca History / Past DTC (Service 0x74)
         val rawHist = queryTable(0x74, 0x01)
         val histList = parseDtcBytes(rawHist, 0x74)
 
-        // 3. Baca Status Mode & Switch ECU (Tabel 0x12 / 0x13)
         val rawStatus = queryTable(0x71, 0x12)
         val idxStat = findEcuResponseIndex(rawStatus, 0x71, 0x12)
         val modeInfo = if (idxStat != -1 && rawStatus.size > idxStat + 4) {
@@ -196,9 +241,9 @@ class HondaKlineManager(private val usbManager: UsbManager) {
             val bLoop = rawStatus[idxStat + 3].toInt() and 0xFF
             val modeNum = (bMode and 0x03) + 1
             val isClosedLoop = (bLoop and 0x01) == 1 || bLoop > 0
-            "STATUS ECU REAL-TIME:\n• Setting Altitude: Mode $modeNum\n• O2 Feedback: ${if (isClosedLoop) "CLOSED-LOOP AKTIF" else "OPEN-LOOP"}\n• DLC / MIL Line: NORMAL"
+            "IDENTITAS MOTOR: $detectedBikeName ($detectedPartCode)\n• Setting Altitude: Mode $modeNum\n• O2 Feedback: ${if (isClosedLoop) "CLOSED-LOOP AKTIF" else "OPEN-LOOP"}\n• DLC / MIL Line: NORMAL"
         } else {
-            "STATUS ECU REAL-TIME:\n• Setting Altitude: Mode 1 (Standard)\n• O2 Feedback: SIAGA\n• DLC / MIL Line: TERHUBUNG"
+            "IDENTITAS MOTOR: $detectedBikeName ($detectedPartCode)\n• Setting Altitude: Mode 1 (Standard)\n• O2 Feedback: SIAGA\n• DLC / MIL Line: TERHUBUNG"
         }
 
         val diagHex = "C:${rawCurr.joinToString("") { "%02X".format(it) }} | H:${rawHist.joinToString("") { "%02X".format(it) }}"
