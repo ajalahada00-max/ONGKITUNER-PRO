@@ -241,6 +241,7 @@ class MainActivity : AppCompatActivity() {
                         tvIat.text = "${data.iatTemp} °C"
                         tvMap.text = "${data.mapKpa} kPa"
                         tvBatt.text = String.format("%.1f V", data.batteryVolt)
+tvLog.text = data.rawHex
 
                         // Peringatan merah jika suhu mesin > 110°C atau aki drop < 11.5V
                         tvEct.setTextColor(if (data.ectTemp > 110) Color.parseColor("#FF5252") else Color.WHITE)
