@@ -66,7 +66,6 @@ class HondaKlineManager(private val usbManager: UsbManager) {
         val hasEcuReply = resp.any { (it.toInt() and 0xFF) == 0x0E || (it.toInt() and 0xFF) == 0x72 }
         if (!hasEcuReply) return false
 
-        // 1. Deteksi Tabel Live Sensor (0x17 = KZR/K59/K60, 0x11 = eSP/Sport, 0x10 = Gen-1)
         val candidates = listOf(0x17.toByte(), 0x11.toByte(), 0x10.toByte())
         for (tbl in candidates) {
             val testResp = queryTable(0x71, tbl)
@@ -77,7 +76,6 @@ class HondaKlineManager(private val usbManager: UsbManager) {
             }
         }
 
-        // 2. Identifikasi Tipe Motor & Kode Part ECU Honda (Service 0x72 / 0x71 Sub 0x00)
         identifyHondaMotorcycle()
         return true
     }
@@ -94,13 +92,10 @@ class HondaKlineManager(private val usbManager: UsbManager) {
 
     private fun matchHondaModelFromHex(hex: String, tableId: Int): Pair<String, String> {
         return when {
-            // Vario Series
             hex.contains("KZR") || hex.contains("4B5A52") || hex.contains("0104") -> "VARIO 125 KZR" to "30400-KZRA-651"
             hex.contains("K60") || hex.contains("4B3630") -> "VARIO 125 LED (K60)" to "30400-K60-B01"
             hex.contains("K59") || hex.contains("4B3539") -> "VARIO 150 (K59)" to "30400-K59-A11"
             hex.contains("K46") || hex.contains("4B3436") -> "VARIO 110 FI (K46)" to "30400-K46-N01"
-
-            // BeAT, Scoopy & Genio Series
             hex.contains("K25") || hex.contains("4B3235") -> "BEAT FI (K25)" to "30400-K25-901"
             hex.contains("K81") || hex.contains("4B3831") -> "BEAT ESP (K81)" to "30400-K81-N11"
             hex.contains("K1A") || hex.contains("4B3141") -> "BEAT DELUXE (K1A)" to "30400-K1A-N01"
@@ -108,20 +103,14 @@ class HondaKlineManager(private val usbManager: UsbManager) {
             hex.contains("K93") || hex.contains("4B3933") -> "SCOOPY ESP (K93)" to "30400-K93-N01"
             hex.contains("K2F") || hex.contains("4B3246") -> "SCOOPY PRESTIGE (K2F)" to "30400-K2F-N01"
             hex.contains("K0J") || hex.contains("4B304A") -> "GENIO (K0J)" to "30400-K0J-N01"
-
-            // PCX & ADV Series
             hex.contains("KWN") || hex.contains("4B574E") -> "PCX 150 CBU (KWN)" to "30400-KWN-901"
             hex.contains("K97") || hex.contains("4B3937") -> "PCX 150 LOKAL (K97)" to "30400-K97-N01"
             hex.contains("K0W") || hex.contains("4B3057") -> "ADV 150 (K0W)" to "30400-K0W-N01"
-
-            // Sport & Cub Series
             hex.contains("K15") || hex.contains("4B3135") -> "CB150R STREETFIRE (K15)" to "30400-K15-901"
             hex.contains("K45") || hex.contains("4B3435") -> "CBR150R (K45)" to "30400-K45-N01"
             hex.contains("K56") || hex.contains("4B3536") -> "SONIC / SUPRA GTR (K56)" to "30400-K56-N01"
             hex.contains("K84") || hex.contains("4B3834") -> "CRF150L (K84)" to "30400-K84-901"
             hex.contains("K18") || hex.contains("4B3138") -> "VERZA 150 (K18)" to "30400-K18-901"
-
-            // Fallback Cerdas berdasarkan Tabel K-Line Honda yang merespons
             tableId == 0x17 -> "VARIO 125 KZR / PGM-FI" to "30400-KZRA (TBL 0x17)"
             tableId == 0x11 -> "HONDA ESP / SPORT PGM-FI" to "PGM-FI (TBL 0x11)"
             tableId == 0x10 -> "HONDA PGM-FI GEN-1" to "PGM-FI (TBL 0x10)"
@@ -157,27 +146,38 @@ class HondaKlineManager(private val usbManager: UsbManager) {
         val tpsAngle = (tpsDegRaw * 0.5 * 10.0).roundToInt() / 10.0
 
         return if (tblInt == 0x17) {
+            // Pemetaan byte terkalibrasi dari log aktual Honda KZR (TBL 0x17)
+            val mapKpa = if (d.size > 4) (d[4].toInt() and 0xFF) else 0
             val ectTemp = if (d.size > 8) (d[8].toInt() and 0xFF) - 40 else 0
             val iatTemp = if (d.size > 9) (d[9].toInt() and 0xFF) - 40 else 0
             val battVolt = if (d.size > 10) (d[10].toInt() and 0xFF) / 10.0 else 0.0
-            val mapKpa = if (d.size > 13) (d[13].toInt() and 0xFF) else 0
-            val o2Raw = if (d.size > 14) (d[14].toInt() and 0xFF) else 128
-            val injRaw = if (d.size > 15) (d[15].toInt() and 0xFF) else 0
-            val ignRaw = if (d.size > 16) (d[16].toInt() and 0xFF) else 0
 
+            // Injector Pulse (16-bit big endian di d[11..12], skala 0.004 ms)
+            val injRaw16 = if (d.size > 12) {
+                ((d[11].toInt() and 0xFF) shl 8) or (d[12].toInt() and 0xFF)
+            } else 0
+            val injMs = if (rpm > 0 && injRaw16 in 50..5000) {
+                ((injRaw16 * 0.004) * 10.0).roundToInt() / 10.0
+            } else 0.0
+
+            // Ignition Advance di d[13] (offset 128, skala 0.25 deg)
+            val ignRaw = if (d.size > 13) (d[13].toInt() and 0xFF) else 128
+            val ignDeg = if (rpm > 0) {
+                (((ignRaw - 128) * 0.25) * 10.0).roundToInt() / 10.0
+            } else 0.0
+
+            // O2 Sensor dinamis berada di d[15] (0..255 -> 0..1.25 V)
+            val o2Raw = if (d.size > 15) (d[15].toInt() and 0xFF) else 128
             val o2Volt = ((o2Raw * 1.25 / 255.0) * 100.0).roundToInt() / 100.0
+
+            // Fuel Trim & AFR dihitung dari ayunan O2 sensor (titik tengah ~0.48V / raw 98)
             val ftPercent = if (rpm > 0) {
-                (((o2Raw - 128) / 128.0) * 15.0 * 10.0).roundToInt() / 10.0
-            } else {
-                0.0
-            }
+                (((98 - o2Raw) / 98.0) * 15.0 * 10.0).roundToInt() / 10.0
+            } else 0.0
+
             val afr = if (rpm > 0) {
                 ((14.7 * (1.0 + (ftPercent / 100.0))) * 10.0).roundToInt() / 10.0
-            } else {
-                14.7
-            }
-            val injMs = if (rpm > 0 && injRaw > 0) (injRaw * 0.05 * 10.0).roundToInt() / 10.0 else 0.0
-            val ignDeg = if (rpm > 0 && ignRaw > 0) ((ignRaw * 0.5) - 10.0) else 0.0
+            } else 14.7
 
             HondaLiveData(
                 bikeName = detectedBikeName,
