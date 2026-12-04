@@ -25,6 +25,8 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.view.Gravity
 import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
@@ -131,7 +133,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        supportActionBar?.hide()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        enableImmersiveFullscreen()
 
         Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
             runOnUiThread {
@@ -154,8 +158,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enableImmersiveFullscreen()
+    }
+
+    private fun enableImmersiveFullscreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            window.setDecorFitsSystemWindows(false)
+            window.insetsController?.let { controller ->
+                controller.hide(WindowInsets.Type.statusBars() or WindowInsets.Type.navigationBars())
+                controller.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            window.decorView.systemUiVisibility = (
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    or View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    or View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                    or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    or View.SYSTEM_UI_FLAG_FULLSCREEN
+                )
+        }
+    }
+
     private fun buildGt3LuxuryUi() {
+        val screenH = resources.displayMetrics.heightPixels
+        val gaugeHeight = (screenH * 0.25f).toInt().coerceIn(390, 520)
+        val waveHeight = (screenH * 0.068f).toInt().coerceIn(95, 140)
+
         val scroll = ScrollView(this).apply {
+            isFillViewport = true
             background = GradientDrawable(
                 GradientDrawable.Orientation.TOP_BOTTOM,
                 intArrayOf(Color.parseColor("#04060A"), Color.parseColor("#0A0F1A"), Color.parseColor("#05070C"))
@@ -163,7 +197,7 @@ class MainActivity : AppCompatActivity() {
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(20, 28, 20, 44)
+            setPadding(18, 22, 18, 20)
         }
 
         val clusterPanel = LinearLayout(this).apply {
@@ -238,7 +272,7 @@ class MainActivity : AppCompatActivity() {
 
         tachoGauge = LuxuryTachoView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 430
+                LinearLayout.LayoutParams.MATCH_PARENT, gaugeHeight
             )
         }
         clusterPanel.addView(tachoGauge)
@@ -256,7 +290,7 @@ class MainActivity : AppCompatActivity() {
 
         afrWaveView = LiveWaveformView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 100
+                LinearLayout.LayoutParams.MATCH_PARENT, waveHeight
             )
         }
         clusterPanel.addView(afrWaveView)
@@ -331,7 +365,12 @@ class MainActivity : AppCompatActivity() {
         root.addView(tabBar)
         styleActiveTab(0)
 
-        viewLive = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        viewLive = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
+        }
 
         val row1 = createGridRow()
         cardRpm = addCompactCard(row1, "ENGINE RPM", "0", "RPM", "Std: 1300-1500")
@@ -362,6 +401,9 @@ class MainActivity : AppCompatActivity() {
         viewDiag = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
+            )
         }
 
         val lpDiag = LinearLayout.LayoutParams(
@@ -431,7 +473,7 @@ class MainActivity : AppCompatActivity() {
 
         val footerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(4, 16, 4, 0)
+            setPadding(4, 10, 4, 0)
         }
         tvLog = TextView(this).apply {
             text = "RAW HEX: Menunggu DLC..."
@@ -500,9 +542,10 @@ class MainActivity : AppCompatActivity() {
     private fun addCompactCard(row: LinearLayout, label: String, initVal: String, unit: String, stdRange: String): TelemetryCard {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
             background = createLuxuryBox("#0E1524", "#080C14", "#283548", 2)
             setPadding(12, 10, 12, 10)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f).apply {
                 marginEnd = 6
             }
         }
@@ -532,7 +575,7 @@ class MainActivity : AppCompatActivity() {
         }
         val valTv = TextView(this).apply {
             text = initVal
-            textSize = 18.5f
+            textSize = 19.5f
             setTypeface(Typeface.SANS_SERIF, Typeface.BOLD)
             setTextColor(Color.parseColor("#F5D061"))
         }
@@ -664,8 +707,7 @@ class MainActivity : AppCompatActivity() {
         return LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+                LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f
             ).apply { bottomMargin = 8 }
         }
     }
