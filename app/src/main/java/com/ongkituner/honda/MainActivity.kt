@@ -18,7 +18,6 @@ import android.view.View
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 
@@ -31,12 +30,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvEcuType: TextView
 
-    // Kokpit Racing Cards
+    // Live Data Cards
     private lateinit var tvRpm: TextView
     private lateinit var tvTpsDeg: TextView
     private lateinit var tvTpsVolt: TextView
     private lateinit var tvAfr: TextView
     private lateinit var tvFuelTrim: TextView
+    private lateinit var tvO2Volt: TextView
     private lateinit var tvEct: TextView
     private lateinit var tvIat: TextView
     private lateinit var tvMap: TextView
@@ -46,12 +46,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLog: TextView
 
     // Tab Views
-    private lateinit var viewCockpit: LinearLayout
+    private lateinit var viewLive: LinearLayout
     private lateinit var viewDiag: LinearLayout
-    private lateinit var viewRemap: LinearLayout
-    private lateinit var tvDtcResult: TextView
+    private lateinit var tvDtcCurrent: TextView
+    private lateinit var tvDtcHistory: TextView
     private lateinit var tvModeStatus: TextView
-    private lateinit var tvRemapStatus: TextView
 
     private val handler = Handler(Looper.getMainLooper())
     private var isPolling = false
@@ -135,7 +134,6 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(tvStatus)
 
-        // Tombol Connect Utama
         val btnConnect = Button(this).apply {
             text = "CONNECT ECU (FTDI 10400 BPS)"
             setBackgroundColor(Color.parseColor("#00C853"))
@@ -144,62 +142,65 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(btnConnect)
 
-        // Bar Navigasi 3 Tab
+        // Navigasi 2 Tab Utama: LIVE DATA & DIAGNOSTIC
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 18, 0, 18)
         }
-        val btnTab1 = createTabButton("KOKPIT RACING") { switchTab(0) }
-        val btnTab2 = createTabButton("DIAGNOSTIK") { switchTab(1) }
-        val btnTab3 = createTabButton("REMAP KZR") { switchTab(2) }
+        val btnTab1 = createTabButton("LIVE DATA SENSOR") { switchTab(0) }
+        val btnTab2 = createTabButton("DIAGNOSTIC & DTC") { switchTab(1) }
         tabBar.addView(btnTab1)
         tabBar.addView(btnTab2)
-        tabBar.addView(btnTab3)
         root.addView(tabBar)
 
-        // === TAB 1: KOKPIT RACING (GRID 2 KOLOM) ===
-        viewCockpit = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // === TAB 1: LIVE DATA SENSOR (GRID 2 KOLOM) ===
+        viewLive = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val row1 = createGridRow()
         tvRpm = addGridCard(row1, "ENGINE RPM", "0 RPM")
         tvTpsDeg = addGridCard(row1, "TPS ANGLE", "0.0°")
-        viewCockpit.addView(row1)
+        viewLive.addView(row1)
 
         val row2 = createGridRow()
         tvTpsVolt = addGridCard(row2, "TPS VOLTAGE", "0.00 V")
-        tvAfr = addGridCard(row2, "AFR / O2 LIVE", "14.7")
-        viewCockpit.addView(row2)
+        tvAfr = addGridCard(row2, "AFR ESTIMATE", "14.7")
+        viewLive.addView(row2)
 
         val row3 = createGridRow()
         tvFuelTrim = addGridCard(row3, "FUEL TRIM (FT)", "0.0 %")
-        tvEct = addGridCard(row3, "SUHU MESIN (ECT)", "0 °C")
-        viewCockpit.addView(row3)
+        tvO2Volt = addGridCard(row3, "O2 SENSOR VOLT", "0.00 V")
+        viewLive.addView(row3)
 
         val row4 = createGridRow()
+        tvEct = addGridCard(row4, "SUHU MESIN (ECT)", "0 °C")
         tvIat = addGridCard(row4, "SUHU UDARA (IAT)", "0 °C")
-        tvMap = addGridCard(row4, "MANIFOLD (MAP)", "0 kPa")
-        viewCockpit.addView(row4)
+        viewLive.addView(row4)
 
         val row5 = createGridRow()
+        tvMap = addGridCard(row5, "MANIFOLD (MAP)", "0 kPa")
         tvBatt = addGridCard(row5, "TEGANGAN AKI", "0.0 V")
-        tvIgn = addGridCard(row5, "IGNITION TIMING", "0.0°")
-        viewCockpit.addView(row5)
+        viewLive.addView(row5)
 
         val row6 = createGridRow()
+        tvIgn = addGridCard(row6, "IGNITION TIMING", "0.0°")
         tvInj = addGridCard(row6, "INJECTOR PULSE", "0.0 ms")
-        addGridCard(row6, "PROTOKOL", "KWP 10.4k")
-        viewCockpit.addView(row6)
+        viewLive.addView(row6)
 
-        root.addView(viewCockpit)
+        root.addView(viewLive)
 
-        // === TAB 2: DIAGNOSTIK & MODE HONDA ===
+        // === TAB 2: DIAGNOSTIC & DTC ===
         viewDiag = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
         }
 
+        val lpDiag = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = 16 }
+
         tvModeStatus = TextView(this).apply {
-            text = "HONDA PGM-FI MODE 1–4 STATUS:\n• Mode 1 (Standard Map): AKTIF\n• Mode 2–4 (Altitude/Lean): SIAGA\n• Closed-Loop O2: TERPANTAU"
+            text = "STATUS ECU REAL-TIME:\n• Setting Altitude: Menunggu koneksi...\n• O2 Feedback: -\n• DLC / MIL Line: -"
             textSize = 13f
             setTextColor(Color.parseColor("#80DEEA"))
             setBackgroundColor(Color.parseColor("#161B22"))
@@ -208,144 +209,53 @@ class MainActivity : AppCompatActivity() {
         viewDiag.addView(tvModeStatus)
 
         val btnScanDtc = Button(this).apply {
-            text = "READ DTC (CEK KODE MIL)"
+            text = "SCAN DTC (CURRENT & HISTORY)"
             setBackgroundColor(Color.parseColor("#0288D1"))
             setTextColor(Color.WHITE)
-            setOnClickListener {
-                val dtcs = klineManager?.readDtcList() ?: emptyList()
-                tvDtcResult.text = if (dtcs.isEmpty()) {
-                    "HASIL SCAN DTC:\nTidak ada kode kerusakan tersimpan (Sistem Normal)."
-                } else {
-                    "KODE KERUSAKAN DITEMUKAN:\n" + dtcs.joinToString("\n") { "• ${it.code}: ${it.description}" }
-                }
-            }
+            setOnClickListener { runDiagnosticScan() }
         }
-        val lpDiag = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.MATCH_PARENT,
-            LinearLayout.LayoutParams.WRAP_CONTENT
-        ).apply { topMargin = 16 }
         viewDiag.addView(btnScanDtc, lpDiag)
+
+        tvDtcCurrent = TextView(this).apply {
+            text = "CURRENT DTC (KERUSAKAN AKTIF):\nBelum dipindai."
+            textSize = 13f
+            setTextColor(Color.WHITE)
+            setBackgroundColor(Color.parseColor("#161B22"))
+            setPadding(24, 20, 24, 20)
+        }
+        viewDiag.addView(tvDtcCurrent, lpDiag)
+
+        tvDtcHistory = TextView(this).apply {
+            text = "HISTORY DTC (MEMORI TERSIMPAN):\nBelum dipindai."
+            textSize = 13f
+            setTextColor(Color.parseColor("#CFD8DC"))
+            setBackgroundColor(Color.parseColor("#161B22"))
+            setPadding(24, 20, 24, 20)
+        }
+        viewDiag.addView(tvDtcHistory, lpDiag)
 
         val btnClearDtc = Button(this).apply {
             text = "CLEAR DTC & RESET ECM"
             setBackgroundColor(Color.parseColor("#D50000"))
             setTextColor(Color.WHITE)
             setOnClickListener {
-                val ok = klineManager?.clearDtc() ?: false
-                tvDtcResult.text = if (ok) {
-                    "RESET ECM BERHASIL: Memori DTC dihapus & kalibrasi TPS/IACV di-reset."
-                } else {
-                    "Gagal mengirim Reset ECM. Pastikan kontak ON & ECU terhubung."
-                }
+                val wasPolling = isPolling
+                isPolling = false
+                handler.postDelayed({
+                    val ok = klineManager?.clearDtc() ?: false
+                    tvDtcCurrent.text = if (ok) {
+                        "RESET ECM BERHASIL:\nSeluruh histori DTC dihapus & adaptasi TPS/IACV di-reset."
+                    } else {
+                        "Gagal Reset ECM. Pastikan kontak ON & ECU terhubung."
+                    }
+                    tvDtcHistory.text = "HISTORY DTC (MEMORI TERSIMPAN):\nKosong (0 Kode)."
+                    if (wasPolling) startLivePolling()
+                }, 150)
             }
         }
         viewDiag.addView(btnClearDtc, lpDiag)
 
-        tvDtcResult = TextView(this).apply {
-            text = "Tekan READ DTC untuk memindai histori kerusakan sensor."
-            textSize = 13f
-            setTextColor(Color.WHITE)
-            setBackgroundColor(Color.parseColor("#161B22"))
-            setPadding(24, 24, 24, 24)
-        }
-        viewDiag.addView(tvDtcResult, lpDiag)
-
         root.addView(viewDiag)
-
-        // === TAB 3: REMAP & TUNING KZR ===
-        viewRemap = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
-        }
-
-        var fuelTrimSet = 0
-        var ignAdvSet = 0
-        var rpmLimitSet = 10200
-
-        val tvFuelLabel = TextView(this).apply {
-            text = "FUEL TRIM GLOBAL (OS 100 / TB 34): 0 %"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-        }
-        val seekFuel = SeekBar(this).apply {
-            max = 40
-            progress = 20
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                    fuelTrimSet = p - 20
-                    tvFuelLabel.text = "FUEL TRIM GLOBAL (OS 100 / TB 34): ${if (fuelTrimSet >= 0) "+$fuelTrimSet" else "$fuelTrimSet"} %"
-                }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
-        }
-
-        val tvIgnLabel = TextView(this).apply {
-            text = "IGNITION TIMING OFFSET: 0°"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            setPadding(0, 16, 0, 0)
-        }
-        val seekIgn = SeekBar(this).apply {
-            max = 16
-            progress = 8
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                    ignAdvSet = p - 8
-                    tvIgnLabel.text = "IGNITION TIMING OFFSET: ${if (ignAdvSet >= 0) "+$ignAdvSet" else "$ignAdvSet"}°"
-                }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
-        }
-
-        val tvLimLabel = TextView(this).apply {
-            text = "REV LIMITER TARGET: 10200 RPM"
-            setTextColor(Color.WHITE)
-            textSize = 14f
-            setPadding(0, 16, 0, 0)
-        }
-        val seekLim = SeekBar(this).apply {
-            max = 30
-            progress = 12
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar?, p: Int, fromUser: Boolean) {
-                    rpmLimitSet = 9000 + (p * 100)
-                    tvLimLabel.text = "REV LIMITER TARGET: $rpmLimitSet RPM"
-                }
-                override fun onStartTrackingTouch(s: SeekBar?) {}
-                override fun onStopTrackingTouch(s: SeekBar?) {}
-            })
-        }
-
-        val btnApplyMap = Button(this).apply {
-            text = "KIRIM PARAMETER TUNING KE ECU"
-            setBackgroundColor(Color.parseColor("#FF6D00"))
-            setTextColor(Color.WHITE)
-            setOnClickListener {
-                val pkt = klineManager?.applyKzrTrimAdjustment(fuelTrimSet, ignAdvSet, rpmLimitSet) ?: "OFFLINE"
-                tvRemapStatus.text = "Paket Tuning KZR Terkirim:\nFuel ${if (fuelTrimSet >= 0) "+$fuelTrimSet" else "$fuelTrimSet"}% | Ign ${if (ignAdvSet >= 0) "+$ignAdvSet" else "$ignAdvSet"}° | Limiter $rpmLimitSet RPM\nHEX: $pkt"
-            }
-        }
-
-        tvRemapStatus = TextView(this).apply {
-            text = "Target ECU: 30400-KZRA-651 (Vario 125 KZR)\nPastikan tegangan aki > 12.2V sebelum mengirim data."
-            textSize = 12f
-            setTextColor(Color.parseColor("#FFD740"))
-            setBackgroundColor(Color.parseColor("#161B22"))
-            setPadding(20, 20, 20, 20)
-        }
-
-        viewRemap.addView(tvFuelLabel)
-        viewRemap.addView(seekFuel)
-        viewRemap.addView(tvIgnLabel)
-        viewRemap.addView(seekIgn)
-        viewRemap.addView(tvLimLabel)
-        viewRemap.addView(seekLim)
-        viewRemap.addView(btnApplyMap, lpDiag)
-        viewRemap.addView(tvRemapStatus, lpDiag)
-
-        root.addView(viewRemap)
 
         tvLog = TextView(this).apply {
             text = "Log: Menunggu koneksi DLC Honda..."
@@ -359,23 +269,58 @@ class MainActivity : AppCompatActivity() {
         setContentView(scroll)
     }
 
+    private fun runDiagnosticScan() {
+        val wasPolling = isPolling
+        isPolling = false
+        tvDtcCurrent.text = "Memindai memori ECU..."
+        handler.postDelayed({
+            try {
+                val res = klineManager?.readFullDiagnostics()
+                if (res != null) {
+                    tvModeStatus.text = res.modeInfo
+                    tvDtcCurrent.text = if (res.currentDtc.isEmpty()) {
+                        "CURRENT DTC (KERUSAKAN AKTIF):\nTidak ada kerusakan aktif (Normal)."
+                    } else {
+                        "CURRENT DTC DITEMUKAN:\n" + res.currentDtc.joinToString("\n") { "• $it" }
+                    }
+                    tvDtcCurrent.setTextColor(
+                        if (res.currentDtc.isEmpty()) Color.parseColor("#00E676") else Color.parseColor("#FF5252")
+                    )
+
+                    tvDtcHistory.text = if (res.historyDtc.isEmpty()) {
+                        "HISTORY DTC (MEMORI TERSIMPAN):\nTidak ada riwayat kerusakan."
+                    } else {
+                        "HISTORY DTC TERSIMPAN:\n" + res.historyDtc.joinToString("\n") { "• $it" }
+                    }
+                    tvLog.text = res.rawDiagHex
+                }
+            } catch (e: Exception) {
+                tvLog.text = "Diag Error: ${e.message}"
+            }
+            if (wasPolling) startLivePolling()
+        }, 150)
+    }
+
     private fun createTabButton(label: String, onClick: () -> Unit): Button {
         return Button(this).apply {
             text = label
-            textSize = 11f
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
             setBackgroundColor(Color.parseColor("#1F2937"))
             setTextColor(Color.parseColor("#00E5FF"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = 8
+                marginEnd = 10
             }
             setOnClickListener { onClick() }
         }
     }
 
     private fun switchTab(index: Int) {
-        viewCockpit.visibility = if (index == 0) View.VISIBLE else View.GONE
+        viewLive.visibility = if (index == 0) View.VISIBLE else View.GONE
         viewDiag.visibility = if (index == 1) View.VISIBLE else View.GONE
-        viewRemap.visibility = if (index == 2) View.VISIBLE else View.GONE
+        if (index == 1 && klineManager != null) {
+            runDiagnosticScan()
+        }
     }
 
     private fun createGridRow(): LinearLayout {
@@ -465,6 +410,7 @@ class MainActivity : AppCompatActivity() {
                         tvTpsVolt.text = String.format("%.2f V", d.tpsVolt)
                         tvAfr.text = String.format("%.1f", d.afr)
                         tvFuelTrim.text = String.format("%+.1f %%", d.fuelTrimPercent)
+                        tvO2Volt.text = String.format("%.2f V", d.o2Volt)
                         tvEct.text = "${d.ectTemp} °C"
                         tvIat.text = "${d.iatTemp} °C"
                         tvMap.text = "${d.mapKpa} kPa"
@@ -473,7 +419,6 @@ class MainActivity : AppCompatActivity() {
                         tvInj.text = String.format("%.1f ms", d.injPulseMs)
                         tvLog.text = d.rawHex
 
-                        // Peringatan visual merah jika sensor keluar batas aman
                         val errColor = Color.parseColor("#FF5252")
                         val okColor = Color.WHITE
                         tvEct.setTextColor(if (d.ectTemp > 110) errColor else okColor)
