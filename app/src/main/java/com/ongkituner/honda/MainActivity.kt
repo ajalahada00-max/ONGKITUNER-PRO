@@ -52,11 +52,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvPartSub: TextView
     private lateinit var statusDot: View
 
-    // Luxury Custom Views
     private lateinit var tachoGauge: LuxuryTachoView
     private lateinit var afrWaveView: LiveWaveformView
 
-    // Telemetry Cards (3 Columns x 4 Rows)
     private lateinit var cardRpm: TelemetryCard
     private lateinit var cardTpsDeg: TelemetryCard
     private lateinit var cardTpsVolt: TelemetryCard
@@ -72,7 +70,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvLog: TextView
     private lateinit var tvCsvFooter: TextView
 
-    // Peak Hold State
     private var maxRpm = 0
     private var maxTpsDeg = 0.0
     private var minTpsVolt = 9.99
@@ -91,12 +88,10 @@ class MainActivity : AppCompatActivity() {
     private var maxIgn = -99.9
     private var maxInj = 0.0
 
-    // CSV Logger State
     private var isRecording = false
     private val csvBuffer = StringBuilder()
     private lateinit var btnRecCsv: Button
 
-    // Tab Views
     private lateinit var viewLive: LinearLayout
     private lateinit var viewDiag: LinearLayout
     private lateinit var btnTab1: Button
@@ -171,7 +166,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(20, 28, 20, 44)
         }
 
-        // === TOP LUXURY CLUSTER HEADER ===
         val clusterPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             background = createLuxuryBox("#0B101B", "#121A2B", "#D4AF37", 2)
@@ -197,7 +191,6 @@ class MainActivity : AppCompatActivity() {
         }
         clusterPanel.addView(tvPartSub)
 
-        // Status Pill + Gold Bike Model Badge Row
         val badgeRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -243,7 +236,6 @@ class MainActivity : AppCompatActivity() {
         badgeRow.addView(tvBikeBadge)
         clusterPanel.addView(badgeRow)
 
-        // Circular Tachometer Gauge with Tick Marks
         tachoGauge = LuxuryTachoView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 430
@@ -251,7 +243,6 @@ class MainActivity : AppCompatActivity() {
         }
         clusterPanel.addView(tachoGauge)
 
-        // Live AFR & O2 Oscilloscope
         val waveTitle = TextView(this).apply {
             text = "LIVE AFR & O2 OSCILLOSCOPE"
             textSize = 9.5f
@@ -272,7 +263,6 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(clusterPanel)
 
-        // === LUXURY CONTROL BAR ===
         val actionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 12, 0, 10)
@@ -313,7 +303,6 @@ class MainActivity : AppCompatActivity() {
         actionBar.addView(btnRecCsv)
         root.addView(actionBar)
 
-        // === SEGMENTED GOLD TAB BAR ===
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             background = createLuxuryBox("#0A0F1A", "#0A0F1A", "#D4AF37", 1)
@@ -342,7 +331,6 @@ class MainActivity : AppCompatActivity() {
         root.addView(tabBar)
         styleActiveTab(0)
 
-        // === TAB 1: COMPACT 3-COLUMN LUXURY TELEMETRY GRID ===
         viewLive = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val row1 = createGridRow()
@@ -371,7 +359,6 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(viewLive)
 
-        // === TAB 2: DIAGNOSTIC & DTC ===
         viewDiag = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             visibility = View.GONE
@@ -442,7 +429,6 @@ class MainActivity : AppCompatActivity() {
 
         root.addView(viewDiag)
 
-        // Footer Raw Hex & CSV Status
         val footerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(4, 16, 4, 0)
@@ -836,7 +822,6 @@ class MainActivity : AppCompatActivity() {
         klineManager?.disconnect()
     }
 
-    // === CUSTOM GT3 CIRCULAR TACHOMETER WITH TICK MARKS ===
     class LuxuryTachoView(context: Context) : View(context) {
         private var currentRpm = 0
         private var currentTps = 0.0
@@ -912,7 +897,6 @@ class MainActivity : AppCompatActivity() {
 
             arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
 
-            // Outer & Inner Gold Bezel Rings
             canvas.drawCircle(cx, cy, radius + 22f, goldRingPaint)
             canvas.drawArc(arcRect, 145f, 250f, false, trackPaint)
 
@@ -928,7 +912,6 @@ class MainActivity : AppCompatActivity() {
                 canvas.drawArc(arcRect, 145f, sweep, false, arcPaint)
             }
 
-            // 55 Sub-Ticks & 12 Major Numbers (0..11)
             for (step in 0..55) {
                 val angleDeg = 145.0 + (250.0 * (step / 55.0))
                 val rad = Math.toRadians(angleDeg)
@@ -961,7 +944,6 @@ class MainActivity : AppCompatActivity() {
                 }
             }
 
-            // Needle Pointer
             val needleRad = Math.toRadians(145.0 + sweep)
             canvas.drawLine(
                 cx + (radius * 0.48f * cos(needleRad)).toFloat(),
@@ -971,7 +953,6 @@ class MainActivity : AppCompatActivity() {
                 needlePaint
             )
 
-            // Center Gold-Rimmed Digital Hub
             val hubR = radius * 0.46f
             canvas.drawCircle(cx, cy, hubR, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#080C14") })
             canvas.drawCircle(cx, cy, hubR, goldRingPaint)
@@ -990,7 +971,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // === CUSTOM LIVE AFR & O2 OSCILLOSCOPE WITH GRID ===
     class LiveWaveformView(context: Context) : View(context) {
         private val maxPoints = 64
         private val afrPoints = ArrayDeque<Float>()
@@ -1033,7 +1013,6 @@ class MainActivity : AppCompatActivity() {
             val h = height.toFloat()
             canvas.drawRoundRect(0f, 0f, w, h, 14f, 14f, bgPaint)
 
-            // Oscilloscope Grid Lines
             for (i in 1..3) {
                 val gy = (h / 4f) * i
                 canvas.drawLine(0f, gy, w, gy, gridPaint)
@@ -1041,4 +1020,28 @@ class MainActivity : AppCompatActivity() {
             for (j in 1..7) {
                 val gx = (w / 8f) * j
                 canvas.drawLine(gx, 0f, gx, h, gridPaint)
-            
+            }
+            canvas.drawRoundRect(1f, 1f, w - 1f, h - 1f, 14f, 14f, borderPaint)
+
+            if (afrPoints.size < 2) return
+            pathAfr.reset()
+            pathO2.reset()
+
+            val stepX = w / (maxPoints - 1)
+            afrPoints.forEachIndexed { idx, v ->
+                val x = idx * stepX
+                val normY = 1f - ((v - 10f) / 9f)
+                val y = (normY * (h - 14f)) + 7f
+                if (idx == 0) pathAfr.moveTo(x, y) else pathAfr.lineTo(x, y)
+            }
+            o2Points.forEachIndexed { idx, v ->
+                val x = idx * stepX
+                val normY = 1f - (v / 1.25f)
+                val y = (normY * (h - 14f)) + 7f
+                if (idx == 0) pathO2.moveTo(x, y) else pathO2.lineTo(x, y)
+            }
+            canvas.drawPath(pathAfr, afrLinePaint)
+            canvas.drawPath(pathO2, o2LinePaint)
+        }
+    }
+}
