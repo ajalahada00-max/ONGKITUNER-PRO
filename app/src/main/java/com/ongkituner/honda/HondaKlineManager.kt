@@ -20,7 +20,7 @@ data class HondaLiveData(
 class HondaKlineManager(private val usbManager: UsbManager) {
 
     private var port: UsbSerialPort? = null
-    private var activeTable: Byte = 0x11
+    private var activeTable: Byte = 0x17
 
     fun connect(device: UsbDevice): Boolean {
         val driver = UsbSerialProber.getDefaultProber().probeDevice(device) ?: return false
@@ -43,7 +43,6 @@ class HondaKlineManager(private val usbManager: UsbManager) {
             Thread.sleep(200)
         }
 
-        // Bersihkan buffer sisa
         val dummy = ByteArray(64)
         serialPort.read(dummy, 20)
 
@@ -51,12 +50,11 @@ class HondaKlineManager(private val usbManager: UsbManager) {
         val initCmd = byteArrayOf(0xFE.toByte(), 0x04, 0x72, 0x8C.toByte())
         val resp = sendAndReceiveWithoutEcho(initCmd, 160)
 
-        // Validasi balasan asli ECU (bukan sekadar echo 4 byte)
         val hasEcuReply = resp.any { (it.toInt() and 0xFF) == 0x0E || (it.toInt() and 0xFF) == 0x72 }
         if (!hasEcuReply) return false
 
-        // Deteksi tabel aktif pada ECU Vario 125 KZR (coba 0x11, 0x10, 0x17)
-        val candidates = listOf(0x11.toByte(), 0x10.toByte(), 0x17.toByte())
+        // Deteksi tabel aktif pada ECU Vario 125 KZR (prioritas 0x17, lalu 0x11, 0x10)
+        val candidates = listOf(0x17.toByte(), 0x11.toByte(), 0x10.toByte())
         for (tbl in candidates) {
             val testResp = queryTable(tbl)
             if (testResp.size >= 14) {
@@ -81,13 +79,11 @@ class HondaKlineManager(private val usbManager: UsbManager) {
         val raw = queryTable(activeTable)
         val hexStr = raw.joinToString(" ") { String.format("%02X", it) }
 
-        // Cari header balasan asli dari ECU: 02 <len> 71 <tableId> ...
         val idx = findEcuResponseIndex(raw, 0x71, activeTable.toInt() and 0xFF)
         if (idx == -1 || raw.size < idx + 15) {
             return HondaLiveData(0, 0.0, 0.0, 0, 0, 0, 0.0, "RAW: $hexStr")
         }
 
-        // Payload sensor dimulai 2 byte setelah 71 <tableId>
         val d = raw.copyOfRange(idx + 2, raw.size)
         if (d.size < 13) {
             return HondaLiveData(0, 0.0, 0.0, 0, 0, 0, 0.0, "SHORT: $hexStr")
@@ -96,14 +92,13 @@ class HondaKlineManager(private val usbManager: UsbManager) {
         val rpm = ((d[0].toInt() and 0xFF) shl 8) or (d[1].toInt() and 0xFF)
         val tpsVoltRaw = d[2].toInt() and 0xFF
         val tpsDegRaw = d[3].toInt() and 0xFF
-        val ectVoltRaw = d[4].toInt() and 0xFF
-        val ectTempRaw = d[5].toInt() and 0xFF
-        val iatTempRaw = d[7].toInt() and 0xFF
-        val mapKpa = d[9].toInt() and 0xFF
-        val battRaw = d[11].toInt() and 0xFF
+        val ectTempRaw = d[8].toInt() and 0xFF
+        val iatTempRaw = d[9].toInt() and 0xFF
+        val battRaw = d[10].toInt() and 0xFF
+        val mapKpa = if (d.size > 13) (d[13].toInt() and 0xFF) else 0
 
         val tpsVolt = (tpsVoltRaw * 5.0) / 255.0
-        val tpsAngle = ((tpsDegRaw / 255.0) * 81.0 * 10.0).roundToInt() / 10.0
+        val tpsAngle = (tpsDegRaw * 0.5 * 10.0).roundToInt() / 10.0
         val ectTemp = ectTempRaw - 40
         val iatTemp = iatTempRaw - 40
         val batteryVolt = battRaw / 10.0
@@ -136,7 +131,6 @@ class HondaKlineManager(private val usbManager: UsbManager) {
             if (len <= 0) return ByteArray(0)
 
             val all = buffer.copyOf(len)
-            // Potong echo di awal jika cocok persis dengan paket perintah yang baru dikirim
             if (all.size >= cmd.size && all.copyOfRange(0, cmd.size).contentEquals(cmd)) {
                 all.copyOfRange(cmd.size, all.size)
             } else {
