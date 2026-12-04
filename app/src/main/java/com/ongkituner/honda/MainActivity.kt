@@ -6,7 +6,13 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.hardware.usb.UsbDevice
@@ -22,7 +28,6 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
@@ -32,6 +37,8 @@ import java.io.OutputStreamWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.sin
 
 class MainActivity : AppCompatActivity() {
 
@@ -41,14 +48,13 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var tvStatus: TextView
     private lateinit var tvEcuType: TextView
+    private lateinit var statusDot: View
 
-    // Tachometer & TPS Bar
-    private lateinit var barRpm: ProgressBar
-    private lateinit var barTps: ProgressBar
-    private lateinit var tvBarRpmLabel: TextView
-    private lateinit var tvBarTpsLabel: TextView
+    // Luxury Custom Views
+    private lateinit var tachoGauge: LuxuryTachoView
+    private lateinit var afrWaveView: LiveWaveformView
 
-    // Telemetry Cards (Value, Peak Text, Card Container)
+    // Telemetry Cards
     private lateinit var cardRpm: TelemetryCard
     private lateinit var cardTpsDeg: TelemetryCard
     private lateinit var cardTpsVolt: TelemetryCard
@@ -90,6 +96,8 @@ class MainActivity : AppCompatActivity() {
     // Tab Views
     private lateinit var viewLive: LinearLayout
     private lateinit var viewDiag: LinearLayout
+    private lateinit var btnTab1: Button
+    private lateinit var btnTab2: Button
     private lateinit var tvDtcCurrent: TextView
     private lateinit var tvDtcHistory: TextView
     private lateinit var tvModeStatus: TextView
@@ -116,8 +124,7 @@ class MainActivity : AppCompatActivity() {
                     if (intent.getBooleanExtra(UsbManager.EXTRA_PERMISSION_GRANTED, false) && device != null) {
                         connectToFtdi(device)
                     } else {
-                        tvStatus.text = "STATUS: Izin USB Ditolak"
-                        tvStatus.setTextColor(Color.parseColor("#FF5252"))
+                        updateConnectionBadge("IZIN USB DITOLAK", "#FF5252")
                     }
                 }
             }
@@ -134,7 +141,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        buildRacingUi()
+        buildLuxuryUi()
 
         try {
             usbManager = getSystemService(Context.USB_SERVICE) as UsbManager
@@ -149,118 +156,137 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun buildRacingUi() {
-        val scroll = ScrollView(this).apply { setBackgroundColor(Color.parseColor("#070A10")) }
+    private fun buildLuxuryUi() {
+        val scroll = ScrollView(this).apply {
+            background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(Color.parseColor("#05070B"), Color.parseColor("#0B111E"), Color.parseColor("#06080E"))
+            )
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(24, 32, 24, 48)
         }
 
-        // Header Racing Cluster
-        val headerBox = LinearLayout(this).apply {
+        // === TOP LUXURY CLUSTER HEADER ===
+        val clusterPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = createCardDrawable("#0F1622", "#00E5FF", 2)
-            setPadding(20, 16, 20, 16)
+            background = createLuxuryBox("#0D1320", "#162033", "#D4AF37", 2)
+            setPadding(20, 18, 20, 18)
         }
 
-        val header = TextView(this).apply {
-            text = "ONGKITUNER PRO // TELEMETRY"
-            textSize = 18f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#00E5FF"))
+        val brandTitle = TextView(this).apply {
+            text = "ONGKITUNER PRO"
+            textSize = 20f
+            letterSpacing = 0.14f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F5D061")) // Champagne Gold
             gravity = Gravity.CENTER
         }
-        headerBox.addView(header)
+        clusterPanel.addView(brandTitle)
 
         tvEcuType = TextView(this).apply {
-            text = "ECU: Auto-Detect Honda PGM-FI K-Line"
-            textSize = 11f
+            text = "HONDA PGM-FI DIAGNOSTIC & TELEMETRY"
+            textSize = 10.5f
+            letterSpacing = 0.08f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
         }
-        headerBox.addView(tvEcuType)
+        clusterPanel.addView(tvEcuType)
 
-        tvStatus = TextView(this).apply {
-            text = "STANDBY • Colok OTG + FTDI Merah"
-            textSize = 12f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FFD740"))
+        // Status Pill Badge
+        val statusPill = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, 6, 0, 10)
-        }
-        headerBox.addView(tvStatus)
-
-        // Tachometer & TPS Bar
-        tvBarRpmLabel = TextView(this).apply {
-            text = "TACHO: 0 / 11000 RPM"
-            textSize = 10f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#38BDF8"))
-        }
-        headerBox.addView(tvBarRpmLabel)
-
-        barRpm = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 11000
-            progress = 0
-            progressDrawable.setColorFilter(Color.parseColor("#00E676"), android.graphics.PorterDuff.Mode.SRC_IN)
+            background = createPillDrawable("#131C2E", "#334155")
+            setPadding(18, 6, 18, 6)
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 22
-            ).apply { bottomMargin = 8 }
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = 10
+                bottomMargin = 6
+            }
         }
-        headerBox.addView(barRpm)
-
-        tvBarTpsLabel = TextView(this).apply {
-            text = "THROTTLE: 0.0° (0%)"
-            textSize = 10f
+        statusDot = View(this).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.parseColor("#F59E0B"))
+            }
+            layoutParams = LinearLayout.LayoutParams(16, 16).apply { marginEnd = 10 }
+        }
+        tvStatus = TextView(this).apply {
+            text = "STANDBY • COLOK OTG + FTDI MERAH"
+            textSize = 11f
             setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FBBF24"))
+            setTextColor(Color.parseColor("#FDE68A"))
         }
-        headerBox.addView(tvBarTpsLabel)
+        statusPill.addView(statusDot)
+        statusPill.addView(tvStatus)
+        clusterPanel.addView(statusPill)
 
-        barTps = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 820
-            progress = 0
-            progressDrawable.setColorFilter(Color.parseColor("#FF9100"), android.graphics.PorterDuff.Mode.SRC_IN)
+        // Circular Tachometer Gauge
+        tachoGauge = LuxuryTachoView(this).apply {
             layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, 18
+                LinearLayout.LayoutParams.MATCH_PARENT, 430
             )
         }
-        headerBox.addView(barTps)
-        root.addView(headerBox)
+        clusterPanel.addView(tachoGauge)
 
-        // Action Bar: CONNECT | RESET PEAK | REC CSV
+        // Live AFR & O2 Sparkline Oscilloscope
+        val waveTitle = TextView(this).apply {
+            text = "LIVE AFR & O2 CLOSED-LOOP WAVEFORM"
+            textSize = 9.5f
+            letterSpacing = 0.08f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#38BDF8"))
+            setPadding(6, 4, 6, 4)
+        }
+        clusterPanel.addView(waveTitle)
+
+        afrWaveView = LiveWaveformView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, 95
+            )
+        }
+        clusterPanel.addView(afrWaveView)
+
+        root.addView(clusterPanel)
+
+        // === LUXURY CONTROL BAR ===
         val actionBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             setPadding(0, 14, 0, 10)
         }
 
         val btnConnect = Button(this).apply {
-            text = "CONNECT"
-            textSize = 12f
+            text = "CONNECT ECU"
+            textSize = 11.5f
             setTypeface(null, Typeface.BOLD)
-            setBackgroundColor(Color.parseColor("#00C853"))
+            background = createPillDrawable("#059669", "#34D399")
             setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.2f).apply { marginEnd = 8 }
+            layoutParams = LinearLayout.LayoutParams(0, 96, 1.3f).apply { marginEnd = 8 }
             setOnClickListener { requestFtdiConnection() }
         }
 
         val btnResetPeak = Button(this).apply {
             text = "RESET PEAK"
-            textSize = 11f
+            textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
-            setBackgroundColor(Color.parseColor("#1E293B"))
-            setTextColor(Color.parseColor("#38BDF8"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply { marginEnd = 8 }
+            background = createPillDrawable("#111827", "#D4AF37")
+            setTextColor(Color.parseColor("#F5D061"))
+            layoutParams = LinearLayout.LayoutParams(0, 96, 1f).apply { marginEnd = 8 }
             setOnClickListener { resetPeakHold() }
         }
 
         btnRecCsv = Button(this).apply {
             text = "REC CSV"
-            textSize = 11f
+            textSize = 10.5f
             setTypeface(null, Typeface.BOLD)
-            setBackgroundColor(Color.parseColor("#1E293B"))
-            setTextColor(Color.parseColor("#FF5252"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            background = createPillDrawable("#111827", "#F87171")
+            setTextColor(Color.parseColor("#FCA5A5"))
+            layoutParams = LinearLayout.LayoutParams(0, 96, 1f)
             setOnClickListener { toggleCsvRecording() }
         }
 
@@ -269,48 +295,66 @@ class MainActivity : AppCompatActivity() {
         actionBar.addView(btnRecCsv)
         root.addView(actionBar)
 
-        // Tab Bar
+        // === SEGMENTED TAB SWITCHER ===
         val tabBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 6, 0, 14)
+            background = createPillDrawable("#0B111E", "#1E293B")
+            setPadding(6, 6, 6, 6)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { bottomMargin = 14 }
         }
-        val btnTab1 = createTabButton("LIVE TELEMETRY") { switchTab(0) }
-        val btnTab2 = createTabButton("DIAGNOSTIC & DTC") { switchTab(1) }
+        btnTab1 = Button(this).apply {
+            text = "LIVE TELEMETRY"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, 84, 1f).apply { marginEnd = 6 }
+            setOnClickListener { switchTab(0) }
+        }
+        btnTab2 = Button(this).apply {
+            text = "DIAGNOSTIC & DTC"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            layoutParams = LinearLayout.LayoutParams(0, 84, 1f)
+            setOnClickListener { switchTab(1) }
+        }
         tabBar.addView(btnTab1)
         tabBar.addView(btnTab2)
         root.addView(tabBar)
+        styleActiveTab(0)
 
         // === TAB 1: LIVE TELEMETRY GRID ===
         viewLive = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
         val row1 = createGridRow()
-        cardRpm = addTelemetryCard(row1, "ENGINE RPM", "0 RPM", "Std: 1300–1500 RPM")
-        cardTpsDeg = addTelemetryCard(row1, "TPS ANGLE", "0.0°", "Std: 0.0° (WOT 76.5–81°)")
+        cardRpm = addTelemetryCard(row1, "ENGINE RPM", "0", "RPM", "Std: 1300–1500 RPM")
+        cardTpsDeg = addTelemetryCard(row1, "THROTTLE ANGLE", "0.0", "°", "Std: 0.0° (WOT 76.5–81°)")
         viewLive.addView(row1)
 
         val row2 = createGridRow()
-        cardTpsVolt = addTelemetryCard(row2, "TPS VOLTAGE", "0.00 V", "Std: 0.41–0.57 V")
-        cardAfr = addTelemetryCard(row2, "AFR ESTIMATE", "14.7", "Std: 14.2–14.8")
+        cardTpsVolt = addTelemetryCard(row2, "TPS VOLTAGE", "0.00", "V", "Std: 0.41–0.57 V")
+        cardAfr = addTelemetryCard(row2, "AFR ESTIMATE", "14.7", ":1", "Std: 14.2–14.8")
         viewLive.addView(row2)
 
         val row3 = createGridRow()
-        cardFuelTrim = addTelemetryCard(row3, "FUEL TRIM (FT)", "0.0 %", "Std: -10% s/d +10%")
-        cardO2Volt = addTelemetryCard(row3, "O2 SENSOR VOLT", "0.00 V", "Std: 0.10–0.90 V")
+        cardFuelTrim = addTelemetryCard(row3, "FUEL TRIM (FT)", "0.0", "%", "Std: -10% s/d +10%")
+        cardO2Volt = addTelemetryCard(row3, "O2 SENSOR", "0.00", "V", "Std: 0.10–0.90 V")
         viewLive.addView(row3)
 
         val row4 = createGridRow()
-        cardEct = addTelemetryCard(row4, "SUHU MESIN (ECT)", "0 °C", "Std Kerja: 75–105 °C")
-        cardIat = addTelemetryCard(row4, "SUHU UDARA (IAT)", "0 °C", "Std: 25–55 °C")
+        cardEct = addTelemetryCard(row4, "ENGINE TEMP (ECT)", "0", "°C", "Std Kerja: 75–105 °C")
+        cardIat = addTelemetryCard(row4, "INTAKE AIR (IAT)", "0", "°C", "Std: 25–55 °C")
         viewLive.addView(row4)
 
         val row5 = createGridRow()
-        cardMap = addTelemetryCard(row5, "MANIFOLD (MAP)", "0 kPa", "Idle: 28–42 | ON: ~98 kPa")
-        cardBatt = addTelemetryCard(row5, "TEGANGAN AKI", "0.0 V", "Std: 12.2–14.8 V")
+        cardMap = addTelemetryCard(row5, "MANIFOLD (MAP)", "0", "kPa", "Idle: 28–42 | ON: ~98")
+        cardBatt = addTelemetryCard(row5, "BATTERY VOLT", "0.0", "V", "Std: 12.2–14.8 V")
         viewLive.addView(row5)
 
         val row6 = createGridRow()
-        cardIgn = addTelemetryCard(row6, "IGNITION TIMING", "0.0°", "Std Idle: 10°–15° BTDC")
-        cardInj = addTelemetryCard(row6, "INJECTOR PULSE", "0.0 ms", "Std Idle: 1.8–2.8 ms")
+        cardIgn = addTelemetryCard(row6, "IGNITION ADV", "0.0", "°", "Std Idle: 10°–15° BTDC")
+        cardInj = addTelemetryCard(row6, "INJECTOR PULSE", "0.0", "ms", "Std Idle: 1.8–2.8 ms")
         viewLive.addView(row6)
 
         root.addView(viewLive)
@@ -329,16 +373,16 @@ class MainActivity : AppCompatActivity() {
         tvModeStatus = TextView(this).apply {
             text = "STATUS ECU REAL-TIME:\n• Setting Altitude: Menunggu koneksi...\n• O2 Feedback: -\n• DLC / MIL Line: -"
             textSize = 13f
-            setTextColor(Color.parseColor("#80DEEA"))
-            background = createCardDrawable("#0F1622", "#1E293B", 2)
-            setPadding(22, 18, 22, 18)
+            setTextColor(Color.parseColor("#E2E8F0"))
+            background = createLuxuryBox("#0D1320", "#162033", "#D4AF37", 2)
+            setPadding(24, 20, 24, 20)
         }
         viewDiag.addView(tvModeStatus)
 
         val btnScanDtc = Button(this).apply {
             text = "SCAN DTC (CURRENT & HISTORY)"
             setTypeface(null, Typeface.BOLD)
-            setBackgroundColor(Color.parseColor("#0288D1"))
+            background = createPillDrawable("#0284C7", "#38BDF8")
             setTextColor(Color.WHITE)
             setOnClickListener { runDiagnosticScan() }
         }
@@ -348,24 +392,24 @@ class MainActivity : AppCompatActivity() {
             text = "CURRENT DTC (KERUSAKAN AKTIF):\nBelum dipindai."
             textSize = 13f
             setTextColor(Color.WHITE)
-            background = createCardDrawable("#0F1622", "#1E293B", 2)
-            setPadding(22, 18, 22, 18)
+            background = createLuxuryBox("#0D1320", "#162033", "#334155", 2)
+            setPadding(24, 20, 24, 20)
         }
         viewDiag.addView(tvDtcCurrent, lpDiag)
 
         tvDtcHistory = TextView(this).apply {
             text = "HISTORY DTC (MEMORI TERSIMPAN):\nBelum dipindai."
             textSize = 13f
-            setTextColor(Color.parseColor("#CFD8DC"))
-            background = createCardDrawable("#0F1622", "#1E293B", 2)
-            setPadding(22, 18, 22, 18)
+            setTextColor(Color.parseColor("#CBD5E1"))
+            background = createLuxuryBox("#0D1320", "#162033", "#334155", 2)
+            setPadding(24, 20, 24, 20)
         }
         viewDiag.addView(tvDtcHistory, lpDiag)
 
         val btnClearDtc = Button(this).apply {
             text = "CLEAR DTC & RESET ECM"
             setTypeface(null, Typeface.BOLD)
-            setBackgroundColor(Color.parseColor("#D50000"))
+            background = createPillDrawable("#B91C1C", "#F87171")
             setTextColor(Color.WHITE)
             setOnClickListener {
                 val wasPolling = isPolling
@@ -387,10 +431,11 @@ class MainActivity : AppCompatActivity() {
         root.addView(viewDiag)
 
         tvLog = TextView(this).apply {
-            text = "Log: Menunggu koneksi DLC Honda..."
-            textSize = 11f
+            text = "RAW HEX: Menunggu koneksi DLC Honda..."
+            textSize = 10.5f
+            setTypeface(Typeface.MONOSPACE, Typeface.NORMAL)
             setTextColor(Color.parseColor("#64748B"))
-            setPadding(4, 20, 4, 0)
+            setPadding(6, 20, 6, 0)
         }
         root.addView(tvLog)
 
@@ -398,20 +443,52 @@ class MainActivity : AppCompatActivity() {
         setContentView(scroll)
     }
 
-    private fun createCardDrawable(fillHex: String, strokeHex: String, strokeWidthPx: Int): GradientDrawable {
-        return GradientDrawable().apply {
+    private fun updateConnectionBadge(text: String, hexColor: String) {
+        tvStatus.text = text
+        val c = Color.parseColor(hexColor)
+        tvStatus.setTextColor(c)
+        (statusDot.background as? GradientDrawable)?.setColor(c)
+    }
+
+    private fun createLuxuryBox(topHex: String, botHex: String, strokeHex: String, strokePx: Int): GradientDrawable {
+        return GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(Color.parseColor(topHex), Color.parseColor(botHex))
+        ).apply {
             shape = GradientDrawable.RECTANGLE
-            cornerRadius = 16f
-            setColor(Color.parseColor(fillHex))
-            setStroke(strokeWidthPx, Color.parseColor(strokeHex))
+            cornerRadius = 22f
+            setStroke(strokePx, Color.parseColor(strokeHex))
         }
     }
 
-    private fun addTelemetryCard(row: LinearLayout, label: String, initVal: String, stdRange: String): TelemetryCard {
+    private fun createPillDrawable(fillHex: String, strokeHex: String): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 50f
+            setColor(Color.parseColor(fillHex))
+            setStroke(2, Color.parseColor(strokeHex))
+        }
+    }
+
+    private fun styleActiveTab(index: Int) {
+        if (index == 0) {
+            btnTab1.background = createPillDrawable("#D4AF37", "#FDE68A")
+            btnTab1.setTextColor(Color.parseColor("#090D16"))
+            btnTab2.background = createPillDrawable("#0B111E", "#0B111E")
+            btnTab2.setTextColor(Color.parseColor("#94A3B8"))
+        } else {
+            btnTab2.background = createPillDrawable("#D4AF37", "#FDE68A")
+            btnTab2.setTextColor(Color.parseColor("#090D16"))
+            btnTab1.background = createPillDrawable("#0B111E", "#0B111E")
+            btnTab1.setTextColor(Color.parseColor("#94A3B8"))
+        }
+    }
+
+    private fun addTelemetryCard(row: LinearLayout, label: String, initVal: String, unit: String, stdRange: String): TelemetryCard {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            background = createCardDrawable("#0F1622", "#1E293B", 2)
-            setPadding(18, 12, 18, 12)
+            background = createLuxuryBox("#0E1525", "#090E18", "#1E293B", 2)
+            setPadding(18, 14, 18, 14)
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = 8
             }
@@ -420,7 +497,8 @@ class MainActivity : AppCompatActivity() {
         val topRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         val lbl = TextView(this).apply {
             text = label
-            textSize = 9.5f
+            textSize = 9f
+            letterSpacing = 0.05f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#94A3B8"))
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
@@ -428,19 +506,33 @@ class MainActivity : AppCompatActivity() {
         val peakTv = TextView(this).apply {
             text = "MAX -"
             textSize = 9f
-            setTextColor(Color.parseColor("#F59E0B"))
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F5D061"))
             gravity = Gravity.END
         }
         topRow.addView(lbl)
         topRow.addView(peakTv)
 
+        val valRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.BOTTOM
+            setPadding(0, 4, 0, 4)
+        }
         val valTv = TextView(this).apply {
             text = initVal
-            textSize = 20f
-            setTypeface(null, Typeface.BOLD)
+            textSize = 22f
+            setTypeface(Typeface.MONOSPACE, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            setPadding(0, 2, 0, 2)
         }
+        val unitTv = TextView(this).apply {
+            text = " $unit"
+            textSize = 11f
+            setTypeface(null, Typeface.BOLD)
+            setTextColor(Color.parseColor("#64748B"))
+        }
+        valRow.addView(valTv)
+        valRow.addView(unitTv)
+
         val stdTv = TextView(this).apply {
             text = stdRange
             textSize = 9.5f
@@ -448,30 +540,17 @@ class MainActivity : AppCompatActivity() {
         }
 
         card.addView(topRow)
-        card.addView(valTv)
+        card.addView(valRow)
         card.addView(stdTv)
         row.addView(card)
         return TelemetryCard(card, valTv, peakTv)
     }
 
     private fun resetPeakHold() {
-        maxRpm = 0
-        maxTpsDeg = 0.0
-        minTpsVolt = 9.99
-        maxTpsVolt = 0.0
-        minAfr = 99.9
-        maxAfr = 0.0
-        minFt = 99.9
-        maxFt = -99.9
-        maxO2Volt = 0.0
-        maxEct = -99
-        maxIat = -99
-        minMap = 999
-        maxMap = 0
-        minBatt = 99.9
-        maxBatt = 0.0
-        maxIgn = -99.9
-        maxInj = 0.0
+        maxRpm = 0; maxTpsDeg = 0.0; minTpsVolt = 9.99; maxTpsVolt = 0.0
+        minAfr = 99.9; maxAfr = 0.0; minFt = 99.9; maxFt = -99.9
+        maxO2Volt = 0.0; maxEct = -99; maxIat = -99; minMap = 999; maxMap = 0
+        minBatt = 99.9; maxBatt = 0.0; maxIgn = -99.9; maxInj = 0.0
 
         listOf(
             cardRpm, cardTpsDeg, cardTpsVolt, cardAfr, cardFuelTrim, cardO2Volt,
@@ -486,14 +565,14 @@ class MainActivity : AppCompatActivity() {
             csvBuffer.append("Timestamp,RPM,TPS_Deg,TPS_Volt,AFR,FuelTrim_Pct,O2_Volt,ECT_C,IAT_C,MAP_kPa,Batt_V,Ign_Deg,Inj_ms\n")
             isRecording = true
             btnRecCsv.text = "STOP & SAVE"
-            btnRecCsv.setBackgroundColor(Color.parseColor("#D50000"))
+            btnRecCsv.background = createPillDrawable("#DC2626", "#FCA5A5")
             btnRecCsv.setTextColor(Color.WHITE)
-            tvLog.text = "Merekam data telemetry ke CSV..."
+            tvLog.text = "Merekam telemetry ke CSV..."
         } else {
             isRecording = false
             btnRecCsv.text = "REC CSV"
-            btnRecCsv.setBackgroundColor(Color.parseColor("#1E293B"))
-            btnRecCsv.setTextColor(Color.parseColor("#FF5252"))
+            btnRecCsv.background = createPillDrawable("#111827", "#F87171")
+            btnRecCsv.setTextColor(Color.parseColor("#FCA5A5"))
             saveCsvToDownloads()
         }
     }
@@ -543,7 +622,7 @@ class MainActivity : AppCompatActivity() {
                         "CURRENT DTC DITEMUKAN:\n" + res.currentDtc.joinToString("\n") { "• $it" }
                     }
                     tvDtcCurrent.setTextColor(
-                        if (res.currentDtc.isEmpty()) Color.parseColor("#00E676") else Color.parseColor("#FF5252")
+                        if (res.currentDtc.isEmpty()) Color.parseColor("#34D399") else Color.parseColor("#FF5252")
                     )
 
                     tvDtcHistory.text = if (res.historyDtc.isEmpty()) {
@@ -560,21 +639,8 @@ class MainActivity : AppCompatActivity() {
         }, 150)
     }
 
-    private fun createTabButton(label: String, onClick: () -> Unit): Button {
-        return Button(this).apply {
-            text = label
-            textSize = 11.5f
-            setTypeface(null, Typeface.BOLD)
-            setBackgroundColor(Color.parseColor("#131C2B"))
-            setTextColor(Color.parseColor("#00E5FF"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginEnd = 8
-            }
-            setOnClickListener { onClick() }
-        }
-    }
-
     private fun switchTab(index: Int) {
+        styleActiveTab(index)
         viewLive.visibility = if (index == 0) View.VISIBLE else View.GONE
         viewDiag.visibility = if (index == 1) View.VISIBLE else View.GONE
         if (index == 1 && klineManager != null) {
@@ -596,8 +662,7 @@ class MainActivity : AppCompatActivity() {
         try {
             val ftdiDevice = usbManager.deviceList.values.firstOrNull { it.vendorId == 1027 }
             if (ftdiDevice == null) {
-                tvStatus.text = "FTDI MERAH (VID 1027) TIDAK TERDETEKSI"
-                tvStatus.setTextColor(Color.parseColor("#FF5252"))
+                updateConnectionBadge("FTDI MERAH (VID 1027) TIDAK TERDETEKSI", "#FF5252")
                 return
             }
             if (usbManager.hasPermission(ftdiDevice)) {
@@ -617,12 +682,10 @@ class MainActivity : AppCompatActivity() {
             klineManager = HondaKlineManager(usbManager)
             val ok = klineManager?.connect(device) ?: false
             if (ok) {
-                tvStatus.text = "ONLINE • TERHUBUNG KE ECU HONDA"
-                tvStatus.setTextColor(Color.parseColor("#00E676"))
+                updateConnectionBadge("ONLINE • TERHUBUNG KE ECU HONDA", "#34D399")
                 startLivePolling()
             } else {
-                tvStatus.text = "GAGAL WAKEUP • Tunggu 2 Detik Setelah Kontak ON"
-                tvStatus.setTextColor(Color.parseColor("#FF5252"))
+                updateConnectionBadge("GAGAL WAKEUP • TUNGGU 2 DETIK SETELAH KONTAK ON", "#FF5252")
             }
         } catch (e: Exception) {
             tvLog.text = "Connect Error: ${e.message}"
@@ -632,10 +695,10 @@ class MainActivity : AppCompatActivity() {
     private fun applyCardAlert(card: TelemetryCard, isAlert: Boolean, normalValColor: Int = Color.WHITE) {
         if (isAlert) {
             card.tvValue.setTextColor(Color.parseColor("#FF5252"))
-            card.container.background = createCardDrawable("#260D12", "#FF1744", 3)
+            card.container.background = createLuxuryBox("#2B0E14", "#1A080C", "#FF1744", 3)
         } else {
             card.tvValue.setTextColor(normalValColor)
-            card.container.background = createCardDrawable("#0F1622", "#1E293B", 2)
+            card.container.background = createLuxuryBox("#0E1525", "#090E18", "#1E293B", 2)
         }
     }
 
@@ -647,21 +710,11 @@ class MainActivity : AppCompatActivity() {
                 try {
                     val d = klineManager?.readLiveSensors()
                     if (d != null) {
-                        tvEcuType.text = "ECU: ${d.ecuProfile}"
+                        tvEcuType.text = d.ecuProfile.uppercase(Locale.getDefault())
 
-                        // Update Tachometer & TPS Bar
-                        barRpm.progress = d.rpm.coerceIn(0, 11000)
-                        val barColor = when {
-                            d.rpm >= 9000 -> "#FF1744"
-                            d.rpm >= 7000 -> "#FFAB00"
-                            else -> "#00E676"
-                        }
-                        barRpm.progressDrawable.setColorFilter(Color.parseColor(barColor), android.graphics.PorterDuff.Mode.SRC_IN)
-                        tvBarRpmLabel.text = "TACHO: ${d.rpm} / 11000 RPM"
-
-                        val tpsPct = ((d.tpsAngle / 81.0) * 100.0).coerceIn(0.0, 100.0)
-                        barTps.progress = (d.tpsAngle * 10).toInt().coerceIn(0, 820)
-                        tvBarTpsLabel.text = String.format("THROTTLE: %.1f° (%.0f%%)", d.tpsAngle, tpsPct)
+                        // Update Circular Tachometer & AFR Oscilloscope
+                        tachoGauge.updateTelemetry(d.rpm, d.tpsAngle)
+                        afrWaveView.pushSample(d.afr, d.o2Volt)
 
                         // Update Peak Hold
                         if (d.rpm > maxRpm) maxRpm = d.rpm
@@ -685,41 +738,41 @@ class MainActivity : AppCompatActivity() {
                         if (d.injPulseMs > maxInj) maxInj = d.injPulseMs
 
                         // Update Card Texts & Peaks
-                        cardRpm.tvValue.text = "${d.rpm} RPM"
+                        cardRpm.tvValue.text = "${d.rpm}"
                         cardRpm.tvPeak.text = "MAX $maxRpm"
 
-                        cardTpsDeg.tvValue.text = String.format("%.1f°", d.tpsAngle)
-                        cardTpsDeg.tvPeak.text = String.format("MAX %.1f°", maxTpsDeg)
+                        cardTpsDeg.tvValue.text = String.format(Locale.US, "%.1f", d.tpsAngle)
+                        cardTpsDeg.tvPeak.text = String.format(Locale.US, "MAX %.1f°", maxTpsDeg)
 
-                        cardTpsVolt.tvValue.text = String.format("%.2f V", d.tpsVolt)
-                        cardTpsVolt.tvPeak.text = if (maxTpsVolt > 0) String.format("%.2f–%.2fV", minTpsVolt, maxTpsVolt) else "MAX -"
+                        cardTpsVolt.tvValue.text = String.format(Locale.US, "%.2f", d.tpsVolt)
+                        cardTpsVolt.tvPeak.text = if (maxTpsVolt > 0) String.format(Locale.US, "%.2f–%.2f", minTpsVolt, maxTpsVolt) else "MAX -"
 
-                        cardAfr.tvValue.text = String.format("%.1f", d.afr)
-                        cardAfr.tvPeak.text = if (maxAfr > 0) String.format("%.1f–%.1f", minAfr, maxAfr) else "MAX -"
+                        cardAfr.tvValue.text = String.format(Locale.US, "%.1f", d.afr)
+                        cardAfr.tvPeak.text = if (maxAfr > 0) String.format(Locale.US, "%.1f–%.1f", minAfr, maxAfr) else "MAX -"
 
-                        cardFuelTrim.tvValue.text = String.format("%+.1f %%", d.fuelTrimPercent)
-                        cardFuelTrim.tvPeak.text = if (maxFt > -90) String.format("%+.0f/%+.0f%%", minFt, maxFt) else "MAX -"
+                        cardFuelTrim.tvValue.text = String.format(Locale.US, "%+.1f", d.fuelTrimPercent)
+                        cardFuelTrim.tvPeak.text = if (maxFt > -90) String.format(Locale.US, "%+.0f/%+.0f%%", minFt, maxFt) else "MAX -"
 
-                        cardO2Volt.tvValue.text = String.format("%.2f V", d.o2Volt)
-                        cardO2Volt.tvPeak.text = String.format("MAX %.2fV", maxO2Volt)
+                        cardO2Volt.tvValue.text = String.format(Locale.US, "%.2f", d.o2Volt)
+                        cardO2Volt.tvPeak.text = String.format(Locale.US, "MAX %.2f", maxO2Volt)
 
-                        cardEct.tvValue.text = "${d.ectTemp} °C"
+                        cardEct.tvValue.text = "${d.ectTemp}"
                         cardEct.tvPeak.text = if (maxEct > -90) "MAX $maxEct°" else "MAX -"
 
-                        cardIat.tvValue.text = "${d.iatTemp} °C"
+                        cardIat.tvValue.text = "${d.iatTemp}"
                         cardIat.tvPeak.text = if (maxIat > -90) "MAX $maxIat°" else "MAX -"
 
-                        cardMap.tvValue.text = "${d.mapKpa} kPa"
+                        cardMap.tvValue.text = "${d.mapKpa}"
                         cardMap.tvPeak.text = if (minMap < 900) "$minMap–$maxMap" else "MAX $maxMap"
 
-                        cardBatt.tvValue.text = String.format("%.1f V", d.batteryVolt)
-                        cardBatt.tvPeak.text = if (maxBatt > 0) String.format("%.1f–%.1fV", minBatt, maxBatt) else "MAX -"
+                        cardBatt.tvValue.text = String.format(Locale.US, "%.1f", d.batteryVolt)
+                        cardBatt.tvPeak.text = if (maxBatt > 0) String.format(Locale.US, "%.1f–%.1f", minBatt, maxBatt) else "MAX -"
 
-                        cardIgn.tvValue.text = String.format("%.1f°", d.ignitionAdv)
-                        cardIgn.tvPeak.text = if (maxIgn > -90) String.format("MAX %.1f°", maxIgn) else "MAX -"
+                        cardIgn.tvValue.text = String.format(Locale.US, "%.1f", d.ignitionAdv)
+                        cardIgn.tvPeak.text = if (maxIgn > -90) String.format(Locale.US, "MAX %.1f°", maxIgn) else "MAX -"
 
-                        cardInj.tvValue.text = String.format("%.1f ms", d.injPulseMs)
-                        cardInj.tvPeak.text = String.format("MAX %.1fms", maxInj)
+                        cardInj.tvValue.text = String.format(Locale.US, "%.1f", d.injPulseMs)
+                        cardInj.tvPeak.text = String.format(Locale.US, "MAX %.1f", maxInj)
 
                         if (!isRecording) tvLog.text = d.rawHex
 
@@ -728,7 +781,7 @@ class MainActivity : AppCompatActivity() {
                         applyCardAlert(cardRpm, isIdle && (d.rpm < 1200 || d.rpm > 1700))
                         applyCardAlert(cardTpsDeg, d.tpsAngle < 0.0 || d.tpsAngle > 84.0)
                         applyCardAlert(cardTpsVolt, (d.tpsAngle == 0.0 && (d.tpsVolt < 0.38 || d.tpsVolt > 0.62)) || d.tpsVolt > 4.85)
-                        applyCardAlert(cardAfr, d.afr < 12.0 || d.afr > 16.0, Color.parseColor("#00E676"))
+                        applyCardAlert(cardAfr, d.afr < 12.0 || d.afr > 16.0, Color.parseColor("#34D399"))
                         applyCardAlert(cardFuelTrim, d.fuelTrimPercent < -15.0 || d.fuelTrimPercent > 15.0)
                         applyCardAlert(cardO2Volt, d.o2Volt > 1.05)
                         applyCardAlert(cardEct, d.ectTemp < -10 || d.ectTemp > 110)
@@ -736,7 +789,6 @@ class MainActivity : AppCompatActivity() {
                         applyCardAlert(cardMap, (isIdle && (d.mapKpa < 22 || d.mapKpa > 55)) || d.mapKpa > 110)
                         applyCardAlert(cardBatt, d.batteryVolt in 1.0..11.8 || d.batteryVolt > 15.2)
 
-                        // Rekam CSV jika aktif
                         if (isRecording) {
                             val ts = SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date())
                             csvBuffer.append("$ts,${d.rpm},${d.tpsAngle},${String.format(Locale.US, "%.2f", d.tpsVolt)},${d.afr},${d.fuelTrimPercent},${d.o2Volt},${d.ectTemp},${d.iatTemp},${d.mapKpa},${d.batteryVolt},${d.ignitionAdv},${d.injPulseMs}\n")
@@ -757,5 +809,179 @@ class MainActivity : AppCompatActivity() {
             unregisterReceiver(usbReceiver)
         } catch (_: Exception) {}
         klineManager?.disconnect()
+    }
+
+    // === CUSTOM LUXURY CIRCULAR TACHOMETER VIEW ===
+    class LuxuryTachoView(context: Context) : View(context) {
+        private var currentRpm = 0
+        private var currentTps = 0.0
+
+        private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 26f
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#1E293B")
+        }
+        private val arcPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 26f
+            strokeCap = Paint.Cap.ROUND
+        }
+        private val goldRingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = Color.parseColor("#66D4AF37")
+        }
+        private val needlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 6f
+            strokeCap = Paint.Cap.ROUND
+            color = Color.parseColor("#F5D061")
+        }
+        private val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#94A3B8")
+            textSize = 24f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.MONOSPACE
+        }
+        private val rpmTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = 74f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F5D061")
+            textSize = 24f
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)
+        }
+        private val arcRect = RectF()
+
+        fun updateTelemetry(rpm: Int, tpsDeg: Double) {
+            currentRpm = rpm.coerceIn(0, 11000)
+            currentTps = tpsDeg
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val cx = width / 2f
+            val cy = height * 0.56f
+            val radius = (minOf(width, height) * 0.44f).coerceAtLeast(100f)
+
+            arcRect.set(cx - radius, cy - radius, cx + radius, cy + radius)
+
+            // Outer subtle gold ring
+            canvas.drawCircle(cx, cy, radius + 22f, goldRingPaint)
+
+            // Background 240-deg arc (150 deg start -> 240 deg sweep)
+            canvas.drawArc(arcRect, 150f, 240f, false, trackPaint)
+
+            // Active RPM sweep
+            val ratio = currentRpm / 11000f
+            val sweep = 240f * ratio
+            arcPaint.shader = LinearGradient(
+                cx - radius, cy, cx + radius, cy,
+                intArrayOf(Color.parseColor("#00E5FF"), Color.parseColor("#D4AF37"), Color.parseColor("#FF1744")),
+                floatArrayOf(0f, 0.72f, 1f),
+                Shader.TileMode.CLAMP
+            )
+            if (sweep > 0f) {
+                canvas.drawArc(arcRect, 150f, sweep, false, arcPaint)
+            }
+
+            // Scale numbers 0..11
+            for (i in 0..11) {
+                val angleDeg = 150.0 + (240.0 * (i / 11.0))
+                val rad = Math.toRadians(angleDeg)
+                val tx = cx + ((radius - 44f) * cos(rad)).toFloat()
+                val ty = cy + ((radius - 44f) * sin(rad)).toFloat() + 8f
+                tickPaint.color = if (i >= 9) Color.parseColor("#FF5252") else Color.parseColor("#94A3B8")
+                canvas.drawText("$i", tx, ty, tickPaint)
+            }
+
+            // Needle pointer
+            val needleRad = Math.toRadians(150.0 + sweep)
+            val nx = cx + ((radius - 14f) * cos(needleRad)).toFloat()
+            val ny = cy + ((radius - 14f) * sin(needleRad)).toFloat()
+            canvas.drawLine(cx, cy, nx, ny, needlePaint)
+
+            // Center digital readout
+            canvas.drawCircle(cx, cy, radius * 0.48f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.parseColor("#090D16")
+            })
+            canvas.drawText("$currentRpm", cx, cy + 16f, rpmTextPaint)
+            val tpsPct = ((currentTps / 81.0) * 100.0).coerceIn(0.0, 100.0)
+            canvas.drawText(
+                String.format(Locale.US, "RPM • TPS %.1f° (%.0f%%)", currentTps, tpsPct),
+                cx,
+                cy + 56f,
+                subTextPaint
+            )
+        }
+    }
+
+    // === CUSTOM LIVE AFR & O2 WAVEFORM OSCILLOSCOPE ===
+    class LiveWaveformView(context: Context) : View(context) {
+        private val maxPoints = 60
+        private val afrPoints = ArrayDeque<Float>()
+        private val o2Points = ArrayDeque<Float>()
+
+        private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#080C14")
+        }
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#1E293B")
+            strokeWidth = 1.5f
+        }
+        private val afrLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+            color = Color.parseColor("#34D399")
+        }
+        private val o2LinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            color = Color.parseColor("#F5D061")
+        }
+        private val pathAfr = Path()
+        private val pathO2 = Path()
+
+        fun pushSample(afr: Double, o2Volt: Double) {
+            if (afrPoints.size >= maxPoints) afrPoints.removeFirst()
+            if (o2Points.size >= maxPoints) o2Points.removeFirst()
+            afrPoints.addLast(afr.toFloat().coerceIn(10f, 19f))
+            o2Points.addLast(o2Volt.toFloat().coerceIn(0f, 1.25f))
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val w = width.toFloat()
+            val h = height.toFloat()
+            canvas.drawRoundRect(0f, 0f, w, h, 14f, 14f, bgPaint)
+            canvas.drawLine(0f, h / 2f, w, h / 2f, gridPaint)
+
+            if (afrPoints.size < 2) return
+            pathAfr.reset()
+            pathO2.reset()
+
+            val stepX = w / (maxPoints - 1)
+            afrPoints.forEachIndexed { idx, v ->
+                val x = idx * stepX
+                val normY = 1f - ((v - 10f) / 9f)
+                val y = (normY * (h - 16f)) + 8f
+                if (idx == 0) pathAfr.moveTo(x, y) else pathAfr.lineTo(x, y)
+            }
+            o2Points.forEachIndexed { idx, v ->
+                val x = idx * stepX
+                val normY = 1f - (v / 1.25f)
+                val y = (normY * (h - 16f)) + 8f
+                if (idx == 0) pathO2.moveTo(x, y) else pathO2.lineTo(x, y)
+            }
+            canvas.drawPath(pathAfr, afrLinePaint)
+            canvas.drawPath(pathO2, o2LinePaint)
+        }
     }
 }
