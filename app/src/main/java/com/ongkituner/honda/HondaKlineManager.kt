@@ -146,10 +146,11 @@ class HondaKlineManager(private val usbManager: UsbManager) {
         val tpsAngle = (tpsDegRaw * 0.5 * 10.0).roundToInt() / 10.0
 
         return if (tblInt == 0x17) {
-            // Pemetaan byte terkalibrasi dari log aktual Honda KZR (TBL 0x17)
-            val mapKpa = if (d.size > 4) (d[4].toInt() and 0xFF) else 0
-            val ectTemp = if (d.size > 8) (d[8].toInt() and 0xFF) - 40 else 0
-            val iatTemp = if (d.size > 9) (d[9].toInt() and 0xFF) - 40 else 0
+            // Pemetaan presisi hasil log aktual Vario 125 KZR (30400-KZRA-651):
+            // d[4]=0xFF (unused), d[5]=ECT_ADC (turun saat panas), d[6]=ECT (°C + 40), d[7]=IAT_ADC, d[8]=IAT (°C + 40), d[9]=MAP (kPa)
+            val ectTemp = if (d.size > 6) (d[6].toInt() and 0xFF) - 40 else 0
+            val iatTemp = if (d.size > 8) (d[8].toInt() and 0xFF) - 40 else 0
+            val mapKpa = if (d.size > 9) (d[9].toInt() and 0xFF) else 0
             val battVolt = if (d.size > 10) (d[10].toInt() and 0xFF) / 10.0 else 0.0
 
             // Injector Pulse (16-bit big endian di d[11..12], skala 0.004 ms)
@@ -166,16 +167,16 @@ class HondaKlineManager(private val usbManager: UsbManager) {
                 (((ignRaw - 128) * 0.25) * 10.0).roundToInt() / 10.0
             } else 0.0
 
-            // O2 Sensor dinamis berada di d[15] (0..255 -> 0..1.25 V)
-            val o2Raw = if (d.size > 15) (d[15].toInt() and 0xFF) else 128
+            // O2 Sensor dinamis berada di d[14] (0x50..0x6D -> 0.39..0.53 V)
+            val o2Raw = if (d.size > 14) (d[14].toInt() and 0xFF) else 98
             val o2Volt = ((o2Raw * 1.25 / 255.0) * 100.0).roundToInt() / 100.0
 
-            // Fuel Trim & AFR dihitung dari ayunan O2 sensor (titik tengah ~0.48V / raw 98)
-            val ftPercent = if (rpm > 0) {
-                (((98 - o2Raw) / 98.0) * 15.0 * 10.0).roundToInt() / 10.0
+            // Fuel Trim & AFR dari ayunan O2 closed-loop (titik tengah ~0.46V / raw 94)
+            val ftPercent = if (rpm > 0 && o2Raw > 0) {
+                (((94 - o2Raw) / 94.0) * 12.0 * 10.0).roundToInt() / 10.0
             } else 0.0
 
-            val afr = if (rpm > 0) {
+            val afr = if (rpm > 0 && o2Raw > 0) {
                 ((14.7 * (1.0 + (ftPercent / 100.0))) * 10.0).roundToInt() / 10.0
             } else 14.7
 
